@@ -1,21 +1,37 @@
 # Performance
 
+<p align="center">
+  <img src="assets/execution-paths.svg" alt="node-vmm Execution Paths" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/bench-cross-platform.svg" alt="Cross-Platform Performance: Linux/KVM vs Windows/WHP vs macOS/HVF" width="100%" />
+</p>
+
 The first optimization target is the visible `boot/run` path: time from command
 start to first output, total runtime, `KVM_RUN` count, and stdout bytes. In
 non-interactive mode the backend captures serial output without streaming kernel
 logs to stdout, so CLI output stays small.
 
-Run the benchmark with:
+Run benchmarks with:
 
 ```bash
+# Linux / KVM
 export NODE_VMM_KERNEL="$(npm run -s kernel:fetch)"
 sudo -n true
 npm run bench:boot-run
+
+# macOS / HVF (Apple Silicon, no sudo)
+export PATH="$(brew --prefix e2fsprogs)/sbin:$PATH"
+export NODE_VMM_KERNEL="$(npm run -s kernel:fetch)"
+npm run -s bench:macos-hvf > hvf.json
 ```
 
-Benchmarks that boot VMs require Linux KVM (`/dev/kvm`) and passwordless
-`sudo -n`, because the scripts mount ext4 images, create/delete overlays, and run
-the VM through the KVM backend.
+The Linux/KVM benchmarks (`bench:boot-run`, `bench:restore`,
+`bench:hot-sandbox`, `bench:node-code`) require `/dev/kvm` and passwordless
+`sudo -n`, because the Linux scripts mount ext4 images, create/delete overlays,
+and run the VM through KVM. On Apple Silicon macOS, `bench:macos-hvf` runs
+without `sudo` using a Hypervisor-entitled Node binary and Homebrew `mkfs.ext4`.
 
 The benchmark:
 
@@ -236,6 +252,57 @@ Measured on 2026-04-28 with guest-written dirty pages:
 The full base RAM file is sparse. The per-request path should use the dirty
 delta, not a full RAM copy.
 
+## Latest macOS HVF (Apple Silicon) Result
+
+Measured on 2026-12-30 on **Apple M1 Pro** (`macOS 27.2.1`, Node.js `v24.9.0`,
+`gocracker-guest-standard-arm64-Image`, 1 vCPU, 256 MiB RAM, 768 MiB disk,
+`prebuilt: "off"`) using `bench/macos-hvf.mjs` with 3 cold builds (fresh OCI
+caches per run), 5 warm cached hits per cold build (15 warm samples per image),
+and 20 live Slirp pause/resume HTTP cycles on `node:22-alpine`. Identical OCI
+layer digests were verified across baseline and optimized runs.
+
+<p align="center">
+  <img src="assets/bench-macos-hvf.svg" alt="macOS/HVF Optimization Impact on Apple M1 Pro" width="100%" />
+</p>
+
+| Path | Image / workload | Baseline (`f005dbd`) median / p95 | Optimized median / p95 | Notes |
+| --- | --- | ---: | ---: | --- |
+| Warm cached boot | `alpine:3.20`, `echo` | 321.8 ms / 380.8 ms | **319.1 ms / 340.1 ms** | **-11% p95**; 15/15 clean `shutdown` |
+| Warm cached boot | `ubuntu:24.04`, `echo` | 1,393.4 ms / 1,836.3 ms | **343.3 ms / 469.6 ms** | **4.1× faster**; baseline exited 0 then panicked/reset (+1 s); now 15/15 clean `shutdown` |
+| Warm cached boot | `node:22-alpine`, `node -e` | 644.9 ms / 966.2 ms | **399.0 ms / 461.3 ms** | **1.6× faster**; 15/15 clean `shutdown` |
+| Cold OCI build+boot | `alpine:3.20`, `echo` | 3,226.2 ms / 3,539.0 ms | **2,629.2 ms / 3,524.4 ms** | **1.2× faster** (live Docker Hub pull) |
+| Cold OCI build+boot | `ubuntu:24.04`, `echo` | 9,138.0 ms / 10,425.2 ms | **6,567.7 ms / 6,588.4 ms** | **1.4× faster** |
+| Cold OCI build+boot | `node:22-alpine`, `node -e` | 15,254.9 ms / 19,469.3 ms | **8,745.0 ms / 10,506.5 ms** | **1.7× faster** |
+| Live Slirp `pause()` | `node:22-alpine` HTTP | 1.78 ms / **1,799.5 ms** | **1.49 ms / 1.87 ms** | **961× faster p95** (fixed `hv_vcpus_exit` skipping vCPU ID `0`) |
+| Live Slirp `resume()` | `node:22-alpine` HTTP | 5.92 ms / 14.51 ms | **1.45 ms / 1.99 ms** | **4.1× faster median**, **7.3× faster p95** |
+| Live Slirp `resume → HTTP` | `node:22-alpine` HTTP | 27.06 ms / **1,635.6 ms** | **13.25 ms / 19.42 ms** | **2.0× faster median**, **84× faster p95**; HTTP blocked while paused |
+
+What changed between baseline (`f005dbd`) and optimized:
+
+- **Fixed Apple HVF vCPU ID `0` wakeup bug (`native/hvf/backend.cc`):** on
+  Hypervisor.framework, `hv_vcpu_t` ID `0` is valid for vCPU 0. Removing the
+  `slot.vcpu != 0` guard allows `hv_vcpus_exit()` to wake vCPU 0 immediately
+  for `pause()`, `stop()`, and Slirp RX packets instead of waiting up to ~1.8 s
+  for the next timer tick.
+- **Direct virtio-blk I/O & lean batch loop:** cut `node:22-alpine` warm boot
+  median from 645 ms to 399 ms, lowered host peak RSS, and removed the
+  unneeded polling monitor thread in batch runs without network or control.
+- **Clean PID 1 `SYS_reboot` poweroff fallback (`src/rootfs.ts`):** minimal
+  Ubuntu/Debian OCI images lack `poweroff`/`reboot` binaries; invoking
+  `LINUX_REBOOT_CMD_POWER_OFF` directly eliminates the post-command kernel
+  panic and 1-second reboot delay (all 54/54 optimized runs exited via clean
+  `shutdown`). When reproducing baseline runs against `f005dbd`, set
+  `NODE_VMM_BENCH_ALLOW_RESET=1` to permit the legacy Ubuntu panic/reset path.
+- **Isolated `umask(0)` OCI extraction worker (`src/oci-extract-worker.ts`) &
+  streamlined OCI downloads:** preserves guest permissions under `mkfs.ext4 -d`
+  so `_apt` and non-root guest processes work cleanly while cutting cold
+  OCI build+boot times across Alpine, Ubuntu, and Node.
+
+Raw reproducible JSON artifacts:
+
+- Baseline (`f005dbd`): [`bench/results/macos-hvf-before.json`](../bench/results/macos-hvf-before.json)
+- Optimized: [`bench/results/macos-hvf-after.json`](../bench/results/macos-hvf-after.json)
+
 ## Latest Windows WHP Local Result
 
 Measured on 2026-05-03 on the local Windows/WHP host with Node.js 24.15.0, the
@@ -353,6 +420,10 @@ the already-running VM warm lifecycle overhead. This is separate from the
 prepared-rootfs cache above.
 
 ## Latest Real JavaScript App Result
+
+<p align="center">
+  <img src="assets/bench-frameworks.svg" alt="Real JavaScript App Servers: Pause/Resume vs Cold Boot to HTTP" width="100%" />
+</p>
 
 Measured on 2026-04-28 with `sudo -n env PATH="$PATH"
 NODE_VMM_KERNEL="$NODE_VMM_KERNEL" npm run test:real-apps`, `node:22-alpine`,

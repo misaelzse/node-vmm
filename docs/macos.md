@@ -18,9 +18,18 @@ Current macOS surface:
 - `hvfFdtSmoke()`, `hvfPl011Smoke()`, and `hvfDeviceSmoke()` cover the local
   FDT, PL011 UART, and emulated device shape.
 - `node-vmm build --image ...` can create ARM64 ext4 rootfs images locally from
-  OCI layers using `mkfs.ext4 -d`; this path does not need Linux sudo.
-- `node-vmm run --image alpine:3.20 --net auto --interactive` boots a real
-  Alpine ARM64 guest through HVF.
+  OCI layers using `mkfs.ext4 -d` (with an isolated `umask(0)` extraction
+  worker so guest permissions for `_apt` and shared libs stay intact); this
+  path does not need Linux sudo.
+- `node-vmm run --image alpine:3.20 --net auto --interactive` and minimal
+  Debian/Ubuntu images (`ubuntu:24.04`, `debian:bookworm-slim`) boot cleanly
+  through HVF, with automatic Perl socket `ioctl` network setup when
+  `ip`/`ifconfig` are absent, `setsid -cw` controlling-TTY job control
+  (`Ctrl-C`), and clean PID 1 poweroff without kernel panic delays.
+- `npm run bench:macos-hvf` runs a reproducible Apple Silicon benchmark suite
+  (cold/warm boot for `alpine:3.20`, `ubuntu:24.04`, `node:22-alpine`, plus
+  live Slirp pause/resume/HTTP cycles). See
+  [docs/performance.md](performance.md#latest-macos-hvf-apple-silicon-result).
 - macOS `--net auto` defaults to libslirp user-mode NAT with DNS and TCP host
   forwarding. Optional vmnet/socket_vmnet paths remain gated behind env vars.
 - The guest console is PL011 on `/dev/ttyAMA0`; interactive mode supports host
@@ -105,6 +114,30 @@ The gate validates:
 - `apk update`, `apk add htop nodejs npm`, and Node execution in the guest.
 - TCP port forwarding with pause/resume/stop through `startVm()`.
 - optional vmnet networking when `NODE_VMM_HVF_TEST_VMNET=1`.
+
+## Performance on Apple Silicon
+
+<p align="center">
+  <img src="assets/bench-macos-hvf.svg" alt="macOS/HVF Optimization Impact on Apple M1 Pro" width="100%" />
+</p>
+
+<p align="center">
+  <img src="assets/browser-ubuntu-vm.png" alt="Ubuntu 24.04 ARM64 microVM running in Chrome on Apple Silicon HVF" width="100%" />
+</p>
+
+Run the benchmark locally (no `sudo` required):
+
+```bash
+export PATH="$(brew --prefix e2fsprogs)/sbin:$PATH"
+export NODE_VMM_KERNEL="$(npm run -s kernel:fetch)"
+npm run -s bench:macos-hvf > hvf.json
+```
+
+Measured medians on Apple M1 Pro (1 vCPU, 256 MiB RAM, 768 MiB disk):
+
+- Warm cached boot: **319 ms** (`alpine:3.20`), **343 ms** (`ubuntu:24.04`), **399 ms** (`node:22-alpine`, `node -e`)
+- Cold OCI build + boot: **2.63 s** (`alpine:3.20`), **6.57 s** (`ubuntu:24.04`), **8.74 s** (`node:22-alpine`)
+- Live Slirp lifecycle (20 cycles): **1.49 ms** median / **1.87 ms** p95 `pause()`, **1.45 ms** median `resume()`, **13.2 ms** median / **19.4 ms** p95 `resume → HTTP`
 
 ## Manual Run
 

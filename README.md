@@ -1,109 +1,178 @@
-# node-vmm
+<p align="center">
+  <img src="docs/assets/hero.svg" alt="node-vmm — Run real Linux microVMs from Node.js on Linux/KVM, Windows/WHP, and macOS/HVF" width="100%" />
+</p>
 
-[![CI](https://github.com/misaelzapata/node-vmm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/misaelzapata/node-vmm/actions/workflows/ci.yml)
-[![npm version](https://img.shields.io/badge/npm-v0.1.4-cb3837.svg?style=flat)](https://www.npmjs.com/package/@misaelzapata/node-vmm)
-[![npm install](https://img.shields.io/badge/install-npm%20i%20%40misaelzapata%2Fnode--vmm-cb3837.svg?style=flat)](https://www.npmjs.com/package/@misaelzapata/node-vmm)
-[![Node.js](https://img.shields.io/badge/node-%3E%3D18.19-339933.svg?style=flat)](package.json)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=flat)](LICENSE)
-[![Types](https://img.shields.io/badge/types-TypeScript-blue.svg?style=flat)](docs/sdk.md)
-[![ESM only](https://img.shields.io/badge/module-ESM%20only-4b32c3.svg?style=flat)](docs/sdk.md)
-[![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen.svg?style=flat)](docs/testing.md)
-[![Runtime](https://img.shields.io/badge/runtime-Linux%2FKVM%20%7C%20Windows%2FWHP%20%7C%20macOS%2FHVF-2ea44f.svg?style=flat)](#requirements)
-[![Windows](https://img.shields.io/badge/Windows%20WHP-working-2ea44f.svg?style=flat)](docs/windows.md)
-[![macOS](https://img.shields.io/badge/macOS%20HVF-working-2ea44f.svg?style=flat)](docs/macos.md)
+<p align="center">
+  <a href="https://github.com/misaelzapata/node-vmm/actions/workflows/ci.yml"><img src="https://github.com/misaelzapata/node-vmm/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+  <a href="https://www.npmjs.com/package/@misaelzapata/node-vmm"><img src="https://img.shields.io/badge/npm-v0.1.4-cb3837.svg?style=flat" alt="npm version" /></a>
+  <a href="https://www.npmjs.com/package/@misaelzapata/node-vmm"><img src="https://img.shields.io/badge/install-npm%20i%20%40misaelzapata%2Fnode--vmm-cb3837.svg?style=flat" alt="npm install" /></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/node-%3E%3D18.19-339933.svg?style=flat" alt="Node.js" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat" alt="License: MIT" /></a>
+  <a href="docs/sdk.md"><img src="https://img.shields.io/badge/types-TypeScript-blue.svg?style=flat" alt="Types" /></a>
+  <a href="docs/testing.md"><img src="https://img.shields.io/badge/coverage-100%25-brightgreen.svg?style=flat" alt="Coverage" /></a>
+  <a href="#requirements"><img src="https://img.shields.io/badge/runtime-Linux%2FKVM%20%7C%20Windows%2FWHP%20%7C%20macOS%2FHVF-2ea44f.svg?style=flat" alt="Runtime" /></a>
+</p>
 
-**Run real Node apps inside small Linux microVMs from TypeScript or JavaScript.**
+**Run real Node apps and lightweight Linux microVMs from TypeScript or JavaScript.**
 
-`node-vmm` is an ESM SDK and CLI that turns OCI images, Dockerfiles, or Git
-repos into bootable ext4 rootfs images, then runs them through compact native
-Linux/KVM, Windows/WHP, and macOS/HVF backends. It is built for sandbox-like
-workloads where Node developers want process-shaped ergonomics with VM
-isolation: run code, boot app servers, publish ports, pause/resume, and throw
-writable overlays away.
+`node-vmm` is an ESM SDK and CLI that turns OCI images (`alpine`, `ubuntu`,
+`debian`, `node`, `bun`), Dockerfiles, or Git repos into bootable ext4 rootfs
+images, then runs them through compact native **Linux/KVM**, **Windows/WHP**,
+and **macOS/HVF** backends. It is built for sandbox-like workloads where Node
+developers want process-shaped ergonomics with real kernel VM isolation: run
+code, boot app servers, open interactive Linux shells, publish ports,
+pause/resume in milliseconds, and throw writable overlays away.
 
-Linux/KVM is the primary release path. Windows Hypervisor Platform is now a
-working backend in this branch for x86_64 Linux guests: boot, interactive
-console, DNS/networking, TCP port forwarding, RNG, clock, `apk`, pause, resume,
-and stop are covered by WHP integration tests. On Windows, prebuilt rootfs
-downloads and already-prepared ext4 rootfs disks boot without WSL2; WSL2 remains
-the fallback for fresh OCI rootfs creation when no prebuilt disk is available.
-macOS/HVF is now a working Apple Silicon backend for ARM64 Linux guests: Alpine
-OCI rootfs builds, PL011 interactive console on `/dev/ttyAMA0`, Slirp
-networking, TCP port forwarding, `apk`, pause/resume/stop, attached disks, and
-SMP are covered by the macOS HVF test gate.
+Linux/KVM is the primary release path. Windows Hypervisor Platform is a working
+backend for x86_64 Linux guests (boot, interactive console, DNS/networking, TCP
+port forwarding, RNG, clock, `apk`, pause, resume, and stop). On Windows,
+prebuilt rootfs downloads and already-prepared ext4 disks boot without WSL2;
+WSL2 remains the fallback for fresh OCI rootfs creation when no prebuilt disk
+is available. macOS/HVF is a working Apple Silicon backend for ARM64 Linux
+guests: Alpine, Ubuntu 24.04, Debian Bookworm, and Node OCI rootfs builds,
+PL011 interactive console on `/dev/ttyAMA0`, Slirp networking, TCP port
+forwarding, `apk`/`apt-get`, ~1.4 ms pause/resume, attached disks, and SMP are
+covered by the macOS HVF test gate and benchmark suite.
+
+## Architecture
+
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="node-vmm Cross-Platform Architecture" width="100%" />
+</p>
 
 ## Why node-vmm?
 
 - **JS-first API:** import it from TypeScript/JavaScript or use the `node-vmm`
   CLI.
-- **Real app inputs:** build from OCI images, Dockerfiles, local folders, or Git
-  repos.
+- **Real app & distro inputs:** build from OCI images (`alpine:3.20`,
+  `ubuntu:24.04`, `debian:bookworm-slim`, `node:22-alpine`), Dockerfiles, local
+  folders, or Git repos.
 - **No Docker Engine dependency:** the builder pulls OCI layers and assembles
   rootfs images directly.
+- **Minimal Ubuntu & Debian out of the box:** `/init` automatically configures
+  networking via kernel socket `ioctl`s even when `iproute2`/`net-tools` are
+  absent, provides full controlling-TTY job control (`Ctrl-C`) via `setsid`,
+  and powers off cleanly without a kernel panic delay.
 - **Docker-style ports:** publish guest TCP ports such as `3000:3000`.
 - **Cross-host runtime:** Linux uses KVM; Windows uses Windows Hypervisor
   Platform; Apple Silicon macOS uses Hypervisor.framework.
 - **Windows-friendly disks:** common Alpine, Node, and Bun images can start
   from prebuilt ext4 rootfs assets before falling back to WSL2 rootfs creation.
 - **macOS-friendly boot path:** ARM64 OCI images build locally with Homebrew
-  `mkfs.ext4`, and `--net auto` uses Slirp by default.
-- **Fast warm lifecycle:** pause/resume already-running app VMs and reuse
-  prepared rootfs templates for repeated boots.
+  `mkfs.ext4`, and `--net auto` uses bundled libslirp by default.
+- **Fast warm lifecycle:** pause/resume already-running app VMs in milliseconds
+  and reuse prepared rootfs templates with sparse copy-on-write overlays.
 - **Release-gated apps:** plain Node, Express, Fastify, Next.js, Vite React, and
   Vite Vue are booted and checked over HTTP in the KVM gate.
 
+## See It In Action
+
+### Interactive Ubuntu 24.04 & Alpine MicroVMs from a Browser (`xterm.js` + `node-vmm`)
+
+Running multiple ARM64 microVMs (`ubuntu:24.04` + `alpine:3.20`) side-by-side on
+Apple Silicon HVF with Slirp networking, HTTPS `curl`, live `apt-get` installs,
+and full-color interactive `htop` over WebSocket + PL011 UART:
+
+<p align="center">
+  <img src="docs/assets/browser-ubuntu-vm.png" alt="Ubuntu 24.04 LTS microVM running in Chrome via node-vmm and xterm.js" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/browser-ubuntu-htop.png" alt="Interactive htop running inside Ubuntu 24.04 ARM64 microVM in Chrome" width="100%" />
+</p>
+
+### CLI Launch Demo (Git Repo → Rootfs → Live VM)
+
+<p align="center">
+  <img src="docs/assets/node-vmm-launch.gif" alt="node-vmm launch demo: building and booting a Node app inside a microVM" width="88%" />
+</p>
+
+> Full walkthrough of the demo commands in [docs/demo.md](docs/demo.md).
+
 ## Performance Snapshot
 
-Fast path first, measured on the local Linux/KVM release host. There are two
-different warm paths:
+<p align="center">
+  <img src="docs/assets/execution-paths.svg" alt="node-vmm Execution Paths: Cold Build, Warm Rootfs Cache, and Live Pause/Resume" width="100%" />
+</p>
 
-- **Pause/resume:** the VM stays alive; `resumeToHttpMs` measures how long it
-  takes an already-started app server to answer after `resume()`.
+There are two distinct warm paths:
+
+- **Pause/resume:** the VM stays resident in memory; `resumeToHttpMs` measures
+  how long an already-started app server takes to answer after `resume()`.
 - **Prepared rootfs cache:** `run --image` skips OCI extraction and rootfs
-  materialization, but still boots Linux for each run.
+  materialization, booting a fresh Linux kernel against a throwaway sparse CoW
+  overlay.
 
-Pause/resume timings from real app servers:
+### Cross-Platform Speed Comparison
 
-| App | Pause/resume to HTTP | Cold boot to HTTP |
-| --- | ---: | ---: |
-| Vite React | 5 ms | 2.01 s |
-| Fastify | 8 ms | 1.16 s |
-| plain Node HTTP | 10 ms | 1.15 s |
-| Express | 16 ms | 1.16 s |
-| Vite Vue | 25 ms | 3.31 s |
-| Next.js hello-world | 50 ms | 2.60 s |
+<p align="center">
+  <img src="docs/assets/bench-cross-platform.svg" alt="Cross-Platform Speed: Linux/KVM vs Windows/WHP vs macOS/HVF" width="100%" />
+</p>
 
-Prepared rootfs cache timings for `run --image` in the `0.1.2` release
-candidate:
+### Real JavaScript App Servers (Linux/KVM)
 
-| Path | Image / command | Cache | Wall time |
-| --- | --- | --- | ---: |
-| Warm cached rootfs | `alpine:3.20`, `echo` | hit | 330-519 ms |
-| Warm cached rootfs + `--fast-exit` | `alpine:3.20`, `echo` | hit | 357-416 ms |
-| Warm cached rootfs | `node:22-alpine`, `node -e` | hit | 551-630 ms |
-| Warm cached rootfs + `--fast-exit` | `node:22-alpine`, `node -e` | hit | 776-796 ms |
-| Cold build into cache | `alpine:3.20`, `echo` | miss | 4.091 s |
-| Cold build into cache | `node:22-alpine`, `node -e` | miss | 9.498 s |
+<p align="center">
+  <img src="docs/assets/bench-frameworks.svg" alt="Real JavaScript Framework Apps: Pause/Resume vs Cold Boot to HTTP" width="100%" />
+</p>
 
-Windows/WHP local measurements from this branch, measured on 2026-05-03 with
-Node.js 24.15.0, WHP, one vCPU, `--net none` for command runs, and WSL2 used
-only for cold OCI rootfs fallback:
+| App | Pause/resume to HTTP | Cold boot to HTTP | Speedup |
+| --- | ---: | ---: | ---: |
+| Vite React | 5 ms | 2.01 s | 402× |
+| Fastify | 8 ms | 1.16 s | 145× |
+| plain Node HTTP | 10 ms | 1.15 s | 115× |
+| Express | 16 ms | 1.16 s | 72× |
+| Vite Vue | 25 ms | 3.31 s | 132× |
+| Next.js hello-world | 50 ms | 2.60 s | 52× |
 
-| Path | Image / command | Cache/build | Wall time |
-| --- | --- | --- | ---: |
-| Cold command | `alpine:3.20`, `tty`/`stty -F /dev/ttyS0` | miss, WSL2 OCI build | 12.280 s |
-| Warm command | `alpine:3.20`, `true` | hit | 618-621 ms |
-| Warm TTY sanity | `alpine:3.20`, `tty` + `/dev/ttyS0` check | hit | 779-819 ms |
-| Live VM control | `alpine:3.20`, `sleep 30` | already running | resume 1-2 ms |
-| Plain Node HTTP | `node:22-alpine` app server | cold WSL2 OCI build | pause 8 ms, resume-to-HTTP 58 ms |
+### macOS/HVF (Apple Silicon M1 Pro)
+
+Measured on Apple M1 Pro (`macOS 27.2.1`, Node `v24.9.0`, 1 vCPU, 256 MiB RAM,
+768 MiB disk) using [`npm run bench:macos-hvf`](bench/macos-hvf.mjs) with 3
+cold builds (fresh OCI caches), 15 warm cached runs per image, and 20 live
+Slirp pause/resume HTTP cycles.
+
+<p align="center">
+  <img src="docs/assets/bench-macos-hvf.svg" alt="macOS/HVF Optimization Impact on Apple M1 Pro" width="100%" />
+</p>
+
+| Workload | Baseline (`v0.1.4`) | Current (optimized) | Improvement |
+| --- | ---: | ---: | ---: |
+| `alpine:3.20` warm cached boot (median / p95, n=15) | 322 ms / 381 ms | **319 ms / 340 ms** | **-11% p95** (clean `shutdown`) |
+| `ubuntu:24.04` warm cached boot (median / p95, n=15) | 1,393 ms / 1,836 ms *(panic/reset)* | **343 ms / 470 ms** *(clean shutdown)* | **4.1× faster** |
+| `node:22-alpine` warm `node -e` (median / p95, n=15) | 645 ms / 966 ms | **399 ms / 461 ms** | **1.6× faster** |
+| `alpine:3.20` cold OCI build+boot (median, n=3) | 3.23 s | **2.63 s** | **1.2× faster** |
+| `ubuntu:24.04` cold OCI build+boot (median, n=3) | 9.14 s | **6.57 s** | **1.4× faster** |
+| `node:22-alpine` cold OCI build+boot (median, n=3) | 15.25 s | **8.74 s** | **1.7× faster** |
+| Live `pause()` median / p95 (20 cycles) | 1.8 ms / 1,799 ms | **1.5 ms / 1.9 ms** | **961× faster p95** |
+| Live `resume()` median / p95 (20 cycles) | 5.9 ms / 14.5 ms | **1.5 ms / 2.0 ms** | **7.3× faster p95** |
+| Live `resume → HTTP` median / p95 (Slirp) | 27.1 ms / 1,636 ms | **13.2 ms / 19.4 ms** | **84× faster p95** |
+
+> Full raw JSON reports and Linux/KVM + Windows/WHP tables are in
+> [docs/performance.md](docs/performance.md) (see
+> [`bench/results/macos-hvf-before.json`](bench/results/macos-hvf-before.json)
+> and
+> [`bench/results/macos-hvf-after.json`](bench/results/macos-hvf-after.json)).
+
+### Linux/KVM & Windows/WHP Prepared Rootfs Cache
+
+| Platform | Path | Image / command | Cache | Wall time |
+| --- | --- | --- | --- | ---: |
+| Linux/KVM | Warm cached rootfs | `alpine:3.20`, `echo` | hit | 330-519 ms |
+| Linux/KVM | Warm cached rootfs + `--fast-exit` | `alpine:3.20`, `echo` | hit | 357-416 ms |
+| Linux/KVM | Warm cached rootfs | `node:22-alpine`, `node -e` | hit | 551-630 ms |
+| Linux/KVM | Cold build into cache | `alpine:3.20`, `echo` | miss | 4.091 s |
+| Linux/KVM | Cold build into cache | `node:22-alpine`, `node -e` | miss | 9.498 s |
+| Windows/WHP | Warm command | `alpine:3.20`, `true` | hit | 618-621 ms |
+| Windows/WHP | Cold command (WSL2 fallback) | `alpine:3.20`, `tty`/`stty` | miss | 12.280 s |
+| Windows/WHP | Live Node HTTP server | `node:22-alpine` | running | pause 8 ms, resume-to-HTTP 58 ms |
 
 Cold runs include `mkfs.ext4`, OCI pull/extract, rootfs materialization, guest
 Linux boot, and command execution. Warm runs reuse the prepared ext4 rootfs from
 `--cache-dir/rootfs` and boot it with a temporary sparse overlay, so guest writes
 do not mutate the cached base.
 
-Build times depend on network, npm, and OCI cache state; the measured details
-are in [docs/performance.md](docs/performance.md).
+Build times depend on network, npm, and OCI cache state; full methodology and
+raw samples live in [docs/performance.md](docs/performance.md).
 
 ## Quick Start
 
@@ -274,12 +343,13 @@ npm run build
 npm run test:macos-hvf
 ```
 
-Now run a VM through the signed Node binary:
+Now run an Alpine or lightweight Ubuntu VM through the signed Node binary:
 
 ```bash
 SIGNED_NODE="$HOME/.cache/node-vmm/node-hvf-signed"
 KERNEL="$(node dist/src/main.js kernel fetch)"
 
+# Lightweight Alpine interactive shell
 "$SIGNED_NODE" dist/src/main.js run \
   --image alpine:3.20 \
   --kernel "$KERNEL" \
@@ -288,14 +358,24 @@ KERNEL="$(node dist/src/main.js kernel fetch)"
   --disk 512 \
   --cpus 1 \
   --mem 256
+
+# Lightweight Ubuntu 24.04 interactive shell with apt-get & Ctrl-C ready
+"$SIGNED_NODE" dist/src/main.js run \
+  --image ubuntu:24.04 \
+  --kernel "$KERNEL" \
+  --interactive \
+  --net auto \
+  --disk 2048 \
+  --cpus 1 \
+  --mem 512
 ```
 
-The current macOS path has been validated with Alpine ARM64 boot, local OCI
-rootfs creation, `/dev/ttyAMA0` interactive console, `apk update`,
-`apk add nodejs npm`, DNS, Slirp networking, TCP port forwarding,
-pause/resume/stop, SMP, and attached disks. A 512 MiB disk is a comfortable
-default for `nodejs+npm`; smaller disks such as 312 MiB work for Alpine Node but
-leave less headroom for package caches and experiments.
+The current macOS path has been validated with Alpine, Ubuntu 24.04, and Debian
+Bookworm ARM64 boot, local OCI rootfs creation (with clean guest permissions
+for `_apt`), `/dev/ttyAMA0` interactive console with `setsid` job control and
+`Ctrl-C`, `apk`/`apt-get` installs, DNS, Slirp networking, TCP port forwarding,
+~1.4 ms pause/resume, SMP, and attached disks. Run `npm run bench:macos-hvf` to
+benchmark your Apple Silicon machine locally.
 
 ## Docs At A Glance
 

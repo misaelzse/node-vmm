@@ -133,7 +133,14 @@ function renderLinuxPtyInteractiveBlock(): string {
 }
 
 function renderSerialGettyInteractiveBlock(): string {
-  return `  elif [ "$NODE_VMM_WINDOWS_CONSOLE" != "1" ] && [ -n "$NODE_VMM_CONSOLE" ] && [ -c "$NODE_VMM_CONSOLE" ] && command -v getty >/dev/null 2>&1; then
+  return `  elif [ "$NODE_VMM_WINDOWS_CONSOLE" != "1" ] && [ -c "$NODE_VMM_CONSOLE" ] && setsid --version 2>/dev/null | grep -q 'util-linux'; then
+    # Give the shell the real serial device as its controlling terminal.
+    # BusyBox lacks --wait and continues through the getty branch below.
+    node_vmm_log "[node-vmm] interactive: using serial setsid"
+    stty -F "$NODE_VMM_CONSOLE" 115200 sane clocal -hupcl onlcr opost 2>/dev/null || true
+    node_vmm_apply_tty_size "$NODE_VMM_CONSOLE"
+    TERM=xterm-256color setsid -cw "$node_vmm_login" <"$NODE_VMM_CONSOLE" >"$NODE_VMM_CONSOLE" 2>&1
+  elif [ "$NODE_VMM_WINDOWS_CONSOLE" != "1" ] && [ -n "$NODE_VMM_CONSOLE" ] && [ -c "$NODE_VMM_CONSOLE" ] && command -v getty >/dev/null 2>&1; then
     node_vmm_log "[node-vmm] interactive: using serial getty"
     rm -f /tmp/node-vmm-login-started 2>/dev/null || true
     node_vmm_tty_name="\${NODE_VMM_CONSOLE#/dev/}"
@@ -141,6 +148,73 @@ function renderSerialGettyInteractiveBlock(): string {
     node_vmm_apply_tty_size "$NODE_VMM_CONSOLE"
     getty -L -n -l "$node_vmm_login" 115200 "$node_vmm_tty_name" xterm-256color
 `;
+}
+
+// Minimal Debian/Ubuntu images ship perl-base (including Socket), but
+// typically neither iproute2 nor net-tools. Use only the guest's Linux
+// socket ioctls. No network download or host helper is needed at boot.
+function renderGuestNetwork(): string {
+  return `if command -v ip >/dev/null 2>&1; then
+  ip link set lo up 2>/dev/null || true
+  ip addr add 127.0.0.1/8 dev lo 2>/dev/null || true
+  if [ -n "$NODE_VMM_IFACE" ] && [ -n "$NODE_VMM_ADDR" ]; then
+    ip link set "$NODE_VMM_IFACE" up 2>/dev/null || true
+    ip addr add "$NODE_VMM_ADDR" dev "$NODE_VMM_IFACE" 2>/dev/null || true
+    if [ -n "$NODE_VMM_GW" ]; then
+      ip route add default via "$NODE_VMM_GW" dev "$NODE_VMM_IFACE" 2>/dev/null || true
+    fi
+  fi
+elif command -v ifconfig >/dev/null 2>&1; then
+  ifconfig lo 127.0.0.1 netmask 255.0.0.0 up 2>/dev/null || true
+  if [ -n "$NODE_VMM_IFACE" ] && [ -n "$NODE_VMM_ADDR" ]; then
+    case "$NODE_VMM_ADDR" in
+      */24) node_vmm_mask=255.255.255.0 ;;
+      *) node_vmm_mask=255.255.255.252 ;;
+    esac
+    ifconfig "$NODE_VMM_IFACE" "\${NODE_VMM_ADDR%/*}" netmask "$node_vmm_mask" up 2>/dev/null || true
+    if [ -n "$NODE_VMM_GW" ]; then
+      route add default gw "$NODE_VMM_GW" "$NODE_VMM_IFACE" 2>/dev/null || true
+    fi
+  fi
+elif command -v perl >/dev/null 2>&1; then
+  perl - "$NODE_VMM_IFACE" "$NODE_VMM_ADDR" "$NODE_VMM_GW" <<'NODE_VMM_NETWORK' || node_vmm_log "[node-vmm] network setup failed"
+use strict;
+use Socket qw(AF_INET SOCK_DGRAM inet_pton pack_sockaddr_in);
+socket(my $sock, AF_INET, SOCK_DGRAM, 0) or die "socket: $!";
+
+sub ipv4 {
+  my $addr = inet_pton(AF_INET, $_[0]) // die "invalid IPv4 address";
+  return pack_sockaddr_in(0, $addr);
+}
+
+sub configure {
+  my ($name, $cidr) = @_;
+  my ($addr, $bits) = $cidr =~ m{^([0-9.]+)/([0-9]{1,2})$};
+  die "invalid interface or prefix" unless length($name) < 16 && defined($bits) && $bits <= 32;
+  my $mask = pack("B32", "1" x $bits . "0" x (32 - $bits));
+  # Linux ifreq on arm64/x86_64 is a 16-byte name and a 24-byte union.
+  my $req = pack("Z16 a24", $name, ipv4($addr));
+  ioctl($sock, 0x8916, $req) or die "SIOCSIFADDR $name: $!";
+  $req = pack("Z16 a24", $name, pack_sockaddr_in(0, $mask));
+  ioctl($sock, 0x891c, $req) or die "SIOCSIFNETMASK $name: $!";
+  ioctl($sock, 0x8913, $req) or die "SIOCGIFFLAGS $name: $!";
+  substr($req, 16, 2) = pack("S", unpack("x16 S", $req) | 1); # IFF_UP
+  ioctl($sock, 0x8914, $req) or die "SIOCSIFFLAGS $name: $!";
+}
+
+my ($iface, $cidr, $gateway) = @ARGV;
+configure("lo", "127.0.0.1/8");
+if (length($iface) && length($cidr)) {
+  configure($iface, $cidr);
+  if (length($gateway)) {
+    # 64-bit Linux rtentry: default destination, gateway, mask, RTF_UP | RTF_GATEWAY.
+    my $zero = ipv4("0.0.0.0");
+    my $route = pack("x8 a16 a16 a16 S x62", $zero, ipv4($gateway), $zero, 3);
+    ioctl($sock, 0x890b, $route) or $!{EEXIST} or die "SIOCADDRT: $!";
+  }
+}
+NODE_VMM_NETWORK
+fi`;
 }
 
 function renderFallbackInteractiveBlock(): string {
@@ -398,27 +472,7 @@ fi
 if [ "$NODE_VMM_RESIZE_ROOTFS" = "1" ] && command -v resize2fs >/dev/null 2>&1; then
   resize2fs /dev/vda >/dev/null 2>&1 || true
 fi
-if command -v ip >/dev/null 2>&1; then
-  ip link set lo up 2>/dev/null || true
-  ip addr add 127.0.0.1/8 dev lo 2>/dev/null || true
-else
-  ifconfig lo 127.0.0.1 netmask 255.0.0.0 up 2>/dev/null || true
-fi
-if [ -n "$NODE_VMM_IFACE" ] && [ -n "$NODE_VMM_ADDR" ]; then
-  if command -v ip >/dev/null 2>&1; then
-    ip link set "$NODE_VMM_IFACE" up 2>/dev/null || true
-    ip addr add "$NODE_VMM_ADDR" dev "$NODE_VMM_IFACE" 2>/dev/null || true
-    if [ -n "$NODE_VMM_GW" ]; then
-      ip route add default via "$NODE_VMM_GW" dev "$NODE_VMM_IFACE" 2>/dev/null || true
-    fi
-  else
-    node_vmm_addr=\${NODE_VMM_ADDR%/*}
-    ifconfig "$NODE_VMM_IFACE" "$node_vmm_addr" netmask 255.255.255.252 up 2>/dev/null || true
-    if [ -n "$NODE_VMM_GW" ]; then
-      route add default gw "$NODE_VMM_GW" "$NODE_VMM_IFACE" 2>/dev/null || true
-    fi
-  fi
-fi
+${renderGuestNetwork()}
 
 cd ${workdir} 2>/dev/null || cd /
 ${runBlock}if [ "$NODE_VMM_INTERACTIVE" = "1" ] || [ "$NODE_VMM_FAST_EXIT" = "1" ]; then
@@ -429,7 +483,15 @@ sync
 # before falling back to ACPI/reboot, so the runtime returns immediately
 # instead of timing out when the kernel can't actually power down.
 node_vmm_exit_now "$status"
-poweroff -f 2>/dev/null || reboot -f 2>/dev/null || true
+if ! poweroff -f 2>/dev/null && ! reboot -f 2>/dev/null && [ "$$" = 1 ] && command -v perl >/dev/null 2>&1; then
+  # Slim images omit both utilities. After sync, ask Linux to power off
+  # instead of exiting PID 1 and waiting for a kernel panic/reboot.
+  perl -e '
+    my %reboot = (aarch64 => 142, x86_64 => 169);
+    my $nr = $reboot{$ARGV[0]} // exit 1;
+    syscall($nr, 0xfee1dead, 0x28121969, 0x4321fedc, 0);
+  ' "$(uname -m)"
+fi
 sync
 exit "$status"
 `;

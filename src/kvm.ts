@@ -288,6 +288,13 @@ export function runKvmVmControlled(config: KvmRunConfig, options: KvmRunAsyncOpt
     Atomics.store(control, CONTROL_STATE, STATE_EXITED);
   });
 
+  const command = (value: number): void => {
+    Atomics.store(control, CONTROL_COMMAND, value);
+    if (process.platform === "darwin" && process.arch === "arm64" && !settled) {
+      native.wakeHvfControl?.(control);
+    }
+  };
+
   const waitForState = async (wanted: KvmVmState): Promise<void> => {
     for (;;) {
       if (stateName(Atomics.load(control, CONTROL_STATE)) === wanted) {
@@ -311,18 +318,18 @@ export function runKvmVmControlled(config: KvmRunConfig, options: KvmRunAsyncOpt
       if (stateName(Atomics.load(control, CONTROL_STATE)) === "exited") {
         return;
       }
-      Atomics.store(control, CONTROL_COMMAND, CONTROL_PAUSE);
+      command(CONTROL_PAUSE);
       await waitForState("paused");
     },
     resume: async () => {
       if (stateName(Atomics.load(control, CONTROL_STATE)) === "exited") {
         return;
       }
-      Atomics.store(control, CONTROL_COMMAND, CONTROL_RUN);
+      command(CONTROL_RUN);
       await waitForState("running");
     },
     stop: async () => {
-      Atomics.store(control, CONTROL_COMMAND, CONTROL_STOP);
+      command(CONTROL_STOP);
       return running;
     },
     wait: () => running,

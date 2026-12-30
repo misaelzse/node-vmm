@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 490" width="1200" height="490" role="img" aria-label="Cross-Platform node-vmm Performance: Linux KVM vs Windows WHP vs macOS HVF">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b101b"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="linBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#16a34a"/>
+      <stop offset="100%" stop-color="#4ade80"/>
+    </linearGradient>
+    <linearGradient id="winBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="macBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#7c3aed"/>
+      <stop offset="100%" stop-color="#c084fc"/>
+    </linearGradient>
+    <style>
+      .title { font: 700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #f8fafc; }
+      .sub { font: 400 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #94a3b8; }
+      .col-hdr { font: 700 12px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #cbd5e1; }
+      .row-title { font: 600 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #f1f5f9; }
+      .row-sub { font: 400 10.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #64748b; }
+      .val { font: 700 12px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #e2e8f0; }
+      .note { font: 400 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #94a3b8; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="488" rx="16" fill="url(#bg)" stroke="#1e293b" stroke-width="2"/>
+  <text x="34" y="42" class="title">Cross-Platform Speed: Linux/KVM · Windows/WHP · macOS/HVF</text>
+  <text x="34" y="63" class="sub">Real measured runs across all three native hypervisor backends. Warm boots reuse cached ext4 with a sparse CoW overlay.</text>
+
+  <!-- Legend -->
+  <rect x="34" y="82" width="14" height="10" rx="3" fill="url(#linBar)"/>
+  <text x="54" y="91" class="sub">Linux / KVM (x86_64)</text>
+  <rect x="210" y="82" width="14" height="10" rx="3" fill="url(#winBar)"/>
+  <text x="230" y="91" class="sub">Windows / WHP (x86_64)</text>
+  <rect x="410" y="82" width="14" height="10" rx="3" fill="url(#macBar)"/>
+  <text x="430" y="91" class="sub">macOS / HVF (Apple M1 Pro arm64)</text>
+
+  <!-- Left panel: Warm Cached Rootfs Boot -->
+  <rect x="32" y="108" width="560" height="352" rx="12" fill="#101828" stroke="#1e293b"/>
+  <text x="48" y="136" class="col-hdr">WARM CACHED ROOTFS BOOT (fresh kernel + CoW overlay)</text>
+  
+  <text x="48" y="173" class="row-title">macOS / HVF · Alpine 3.20</text>
+  <text x="48" y="188" class="row-sub">Apple M1 Pro arm64 (median)</text>
+  <rect x="276" y="165" width="103" height="18" rx="4" fill="url(#macBar)"/>
+  <text x="387" y="179" class="val">319 ms</text>
+  <text x="48" y="221" class="row-title">macOS / HVF · Ubuntu 24.04</text>
+  <text x="48" y="236" class="row-sub">Apple M1 Pro arm64 (median)</text>
+  <rect x="276" y="213" width="111" height="18" rx="4" fill="url(#macBar)"/>
+  <text x="395" y="227" class="val">343 ms</text>
+  <text x="48" y="269" class="row-title">Linux / KVM · Alpine 3.20</text>
+  <text x="48" y="284" class="row-sub">x86_64 host (330–519 ms)</text>
+  <rect x="276" y="261" width="117" height="18" rx="4" fill="url(#linBar)"/>
+  <text x="401" y="275" class="val">362 ms</text>
+  <text x="48" y="317" class="row-title">macOS / HVF · Node 22 Alpine</text>
+  <text x="48" y="332" class="row-sub">Apple M1 Pro arm64 (median)</text>
+  <rect x="276" y="309" width="129" height="18" rx="4" fill="url(#macBar)"/>
+  <text x="413" y="323" class="val">399 ms</text>
+  <text x="48" y="365" class="row-title">Linux / KVM · Node 22 Alpine</text>
+  <text x="48" y="380" class="row-sub">x86_64 host (551–630 ms)</text>
+  <rect x="276" y="357" width="190" height="18" rx="4" fill="url(#linBar)"/>
+  <text x="474" y="371" class="val">590 ms</text>
+  <text x="48" y="413" class="row-title">Windows / WHP · Alpine 3.20</text>
+  <text x="48" y="428" class="row-sub">x86_64 WHP (618–621 ms)</text>
+  <rect x="276" y="405" width="200" height="18" rx="4" fill="url(#winBar)"/>
+  <text x="484" y="419" class="val">618 ms</text>
+
+  <!-- Right panel: Pause / Resume to HTTP -->
+  <rect x="610" y="108" width="558" height="352" rx="12" fill="#101828" stroke="#1e293b"/>
+  <text x="626" y="136" class="col-hdr">LIVE PAUSE → RESUME TO HTTP (node:22-alpine)</text>
+  
+  <text x="626" y="192" class="row-title">Linux / KVM · Node HTTP</text>
+  <text x="626" y="208" class="row-sub">TAP/NAT pause→resume to HTTP</text>
+  <rect x="852" y="184" width="38" height="20" rx="5" fill="url(#linBar)"/>
+  <text x="898" y="199" class="val">10 ms</text>
+  <text x="626" y="260" class="row-title">macOS / HVF · Node HTTP</text>
+  <text x="626" y="276" class="row-sub">Slirp pause→resume (median)</text>
+  <rect x="852" y="252" width="51" height="20" rx="5" fill="url(#macBar)"/>
+  <text x="911" y="267" class="val">13 ms</text>
+  <text x="626" y="328" class="row-title">Windows / WHP · Node HTTP</text>
+  <text x="626" y="344" class="row-sub">Slirp pause→resume to HTTP</text>
+  <rect x="852" y="320" width="222" height="20" rx="5" fill="url(#winBar)"/>
+  <text x="1082" y="335" class="val">58 ms</text>
+
+  <rect x="626" y="388" width="526" height="54" rx="8" fill="#151f33" stroke="#24324d"/>
+  <text x="640" y="410" class="note">Pause latency on macOS/HVF (Apple M1 Pro): median 1.5 ms · p95 1.9 ms.</text>
+  <text x="640" y="429" class="note">Resume-to-HTTP on macOS/HVF: median 13 ms · p95 19 ms (20 cycles).</text>
+</svg>

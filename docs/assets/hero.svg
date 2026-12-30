@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="node-vmm — Run real Linux microVMs from Node.js on Linux KVM, Windows WHP, and macOS HVF">
+  <defs>
+    <linearGradient id="heroBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070b14"/>
+      <stop offset="55%" stop-color="#0e172a"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="18%" cy="22%" r="45%">
+      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#2563eb" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="85%" cy="80%" r="42%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#06b6d4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+    <style>
+      .brand { font: 800 44px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #f8fafc; letter-spacing: -1px; }
+      .tagline { font: 500 17px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #cbd5e1; }
+      .sub { font: 400 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #94a3b8; }
+      .pill { font: 700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .term-hdr { font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #94a3b8; }
+      .code { font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    </style>
+  </defs>
+
+  <!-- Background -->
+  <rect x="1" y="1" width="1198" height="318" rx="18" fill="url(#heroBg)" stroke="#1e293b" stroke-width="2"/>
+  <rect x="1" y="1" width="1198" height="318" rx="18" fill="url(#glow1)"/>
+  <rect x="1" y="1" width="1198" height="318" rx="18" fill="url(#glow2)"/>
+
+  <!-- Subtle dot grid on right background -->
+  <g fill="#334155" opacity="0.22">
+    <circle cx="620" cy="40" r="1.5"/><circle cx="650" cy="40" r="1.5"/><circle cx="680" cy="40" r="1.5"/>
+    <circle cx="620" cy="70" r="1.5"/><circle cx="650" cy="70" r="1.5"/><circle cx="680" cy="70" r="1.5"/>
+    <circle cx="1120" cy="270" r="1.5"/><circle cx="1150" cy="270" r="1.5"/><circle cx="1175" cy="270" r="1.5"/>
+  </g>
+
+  <!-- Left column: Brand & pitch -->
+  <rect x="44" y="42" width="52" height="52" rx="13" fill="url(#brandGrad)"/>
+  <text x="70" y="75" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-weight="800" font-size="22" fill="#ffffff">VM</text>
+  <text x="112" y="81" class="brand">node-vmm</text>
+
+  <text x="44" y="128" class="tagline">Run real Linux microVMs directly from TypeScript &amp; JavaScript.</text>
+  <text x="44" y="153" class="sub">No Docker Engine · Direct OCI, Dockerfile &amp; Git builds · Sparse CoW overlays</text>
+  <text x="44" y="174" class="sub">Sub-second warm boots · Single-digit ms pause/resume · Native TCP publishing</text>
+
+  <!-- Backend pills -->
+  <rect x="44" y="202" width="154" height="30" rx="15" fill="#0f2922" stroke="#22c55e" stroke-width="1.2"/>
+  <circle cx="62" cy="217" r="4" fill="#4ade80"/>
+  <text x="74" y="221" class="pill" fill="#86efac">Linux · KVM x64</text>
+
+  <rect x="210" y="202" width="166" height="30" rx="15" fill="#11223a" stroke="#38bdf8" stroke-width="1.2"/>
+  <circle cx="228" cy="217" r="4" fill="#38bdf8"/>
+  <text x="240" y="221" class="pill" fill="#7dd3fc">Windows · WHP x64</text>
+
+  <rect x="388" y="202" width="176" height="30" rx="15" fill="#251a3a" stroke="#a78bfa" stroke-width="1.2"/>
+  <circle cx="406" cy="217" r="4" fill="#c084fc"/>
+  <text x="418" y="221" class="pill" fill="#ddd6fe">macOS · HVF arm64</text>
+
+  <!-- Install hint -->
+  <rect x="44" y="250" width="320" height="34" rx="8" fill="#0b1120" stroke="#263552"/>
+  <text x="60" y="272" class="code" fill="#64748b">$</text>
+  <text x="76" y="272" class="code" fill="#e2e8f0">npm install @misaelzapata/node-vmm</text>
+
+  <!-- Right column: Sleek code window -->
+  <rect x="614" y="34" width="546" height="252" rx="12" fill="#090d16" stroke="#23304a" stroke-width="1.5"/>
+  <rect x="614" y="34" width="546" height="32" rx="12" fill="#121a2b"/>
+  <rect x="614" y="54" width="546" height="12" fill="#121a2b"/>
+  <circle cx="634" cy="50" r="5" fill="#ef4444" opacity="0.85"/>
+  <circle cx="652" cy="50" r="5" fill="#f59e0b" opacity="0.85"/>
+  <circle cx="670" cy="50" r="5" fill="#22c55e" opacity="0.85"/>
+  <text x="694" y="54" class="term-hdr">sandbox.ts — real kernel isolation</text>
+
+  <!-- Code lines -->
+  <text x="634" y="92" class="code"><tspan fill="#c084fc">import</tspan><tspan fill="#e2e8f0"> kvm </tspan><tspan fill="#c084fc">from</tspan><tspan fill="#86efac"> "@misaelzapata/node-vmm"</tspan><tspan fill="#94a3b8">;</tspan></text>
+
+  <text x="634" y="122" class="code"><tspan fill="#c084fc">const</tspan><tspan fill="#e2e8f0"> vm </tspan><tspan fill="#38bdf8">=</tspan><tspan fill="#c084fc"> await</tspan><tspan fill="#e2e8f0"> kvm.</tspan><tspan fill="#60a5fa">startVm</tspan><tspan fill="#94a3b8">({</tspan></text>
+  <text x="650" y="143" class="code"><tspan fill="#7dd3fc">image</tspan><tspan fill="#94a3b8">:</tspan><tspan fill="#86efac"> "node:22-alpine"</tspan><tspan fill="#94a3b8">,</tspan><tspan fill="#64748b"> // or ubuntu:24.04</tspan></text>
+  <text x="650" y="164" class="code"><tspan fill="#7dd3fc">cmd</tspan><tspan fill="#94a3b8">:</tspan><tspan fill="#86efac"> "node server.mjs"</tspan><tspan fill="#94a3b8">,</tspan></text>
+  <text x="650" y="185" class="code"><tspan fill="#7dd3fc">net</tspan><tspan fill="#94a3b8">:</tspan><tspan fill="#86efac"> "auto"</tspan><tspan fill="#94a3b8">, </tspan><tspan fill="#7dd3fc">ports</tspan><tspan fill="#94a3b8">: [</tspan><tspan fill="#86efac">"3000:3000"</tspan><tspan fill="#94a3b8">], </tspan><tspan fill="#7dd3fc">sandbox</tspan><tspan fill="#94a3b8">: </tspan><tspan fill="#fbbf24">true</tspan><tspan fill="#94a3b8">,</tspan></text>
+  <text x="634" y="206" class="code"><tspan fill="#94a3b8">});</tspan></text>
+
+  <text x="634" y="236" class="code"><tspan fill="#c084fc">await</tspan><tspan fill="#e2e8f0"> vm.</tspan><tspan fill="#60a5fa">pause</tspan><tspan fill="#94a3b8">();</tspan><tspan fill="#64748b">   // freeze vCPUs (~2-10 ms)</tspan></text>
+  <text x="634" y="257" class="code"><tspan fill="#c084fc">await</tspan><tspan fill="#e2e8f0"> vm.</tspan><tspan fill="#60a5fa">resume</tspan><tspan fill="#94a3b8">();</tspan><tspan fill="#64748b">  // wake to HTTP (~5-50 ms)</tspan></text>
+</svg>

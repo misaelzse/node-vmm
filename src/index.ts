@@ -84,11 +84,14 @@ export * from "./utils.js";
 // the stable SDK surface.
 export * as ext4 from "./ext4/index.js";
 
-export const VERSION = "0.1.3";
+export const VERSION = "0.1.4";
 
 const PRODUCT_NAME = "node-vmm";
 const DEFAULT_CACHE_DIR = path.join(os.tmpdir(), PRODUCT_NAME, "oci-cache");
-const ROOTFS_CACHE_VERSION = 37;
+const ROOTFS_CACHE_VERSION = 38;
+// Existing named disks were keyed by both version 37 and the corresponding
+// base cache filename. An /init refresh must not orphan a user's writable disk.
+const PERSISTENT_SOURCE_VERSION = 37;
 const SNAPSHOT_MANIFEST = "snapshot.json";
 const WINDOWS_ROOTFS_BUILD_ERROR =
   "Windows/WHP can build OCI image rootfs images through WSL2. Dockerfile and repo builds still require Linux for now; pass rootfsPath/diskPath to an existing ext4 image or build from an OCI image with WSL2 installed.";
@@ -870,13 +873,17 @@ function stableJson(value: unknown): string {
 // around. Not part of the public SDK surface.
 /** @internal */
 export function rootfsCacheKey(options: SdkRunOptions | SdkPrepareOptions): string {
+  return rootfsCacheKeyForVersion(options, ROOTFS_CACHE_VERSION);
+}
+
+function rootfsCacheKeyForVersion(options: SdkRunOptions | SdkPrepareOptions, version: number): string {
   // initMode is intentionally NOT in the key: the rootfs ships both batch
   // and interactive run-blocks and selects between them at boot time via
   // node_vmm.interactive=... on the kernel cmdline.
   return createHash("sha256")
     .update(
       stableJson({
-        version: ROOTFS_CACHE_VERSION,
+        version,
         image: options.image,
         diskMiB: diskMiBFromOptions(options, 2048),
         buildArgs: options.buildArgs ?? {},
@@ -964,7 +971,9 @@ export async function buildOrReuseRootfs(params: {
   const cached = path.join(rootfsCacheDir, `${key}.ext4`);
   if (await pathExists(cached)) {
     params.logger?.(`${PRODUCT_NAME} rootfs cache hit: ${cached}`);
-    return { rootfsPath: cached, fromCache: true, built: false, resizeRootfs: true };
+    // Only a downloaded, smaller prebuilt filesystem may need to grow.
+    // Local ARM64 builds are formatted at the requested size.
+    return { rootfsPath: cached, fromCache: true, built: false, resizeRootfs: canUseCurrentPrebuiltRootfsAssets(platformArch) };
   }
 
   params.logger?.(`${PRODUCT_NAME} rootfs cache miss: ${params.options.image}`);
@@ -1048,14 +1057,17 @@ function validateRunRootDiskOptionShape(operation: "run" | "start", options: Sdk
   }
 }
 
-function rootDiskSourceKey(options: SdkRunOptions | SdkPrepareOptions, baseRootfsPath: string): string {
+function rootDiskSourceKey(options: SdkRunOptions | SdkPrepareOptions, baseRootfsPath: string, fromCache: boolean): string {
+  const sourcePath = fromCache
+    ? path.join(path.dirname(baseRootfsPath), `${rootfsCacheKeyForVersion(options, PERSISTENT_SOURCE_VERSION)}.ext4`)
+    : baseRootfsPath;
   return createHash("sha256")
     .update(
       stableJson({
-        version: ROOTFS_CACHE_VERSION,
+        version: PERSISTENT_SOURCE_VERSION,
         image: options.image,
         rootfsPath: options.rootfsPath ? path.resolve(options.rootfsPath) : undefined,
-        baseRootfsPath,
+        baseRootfsPath: sourcePath,
         buildArgs: options.buildArgs ?? {},
         env: options.env ?? {},
         entrypoint: options.entrypoint,
@@ -1135,7 +1147,7 @@ async function prepareRunRootDisk(params: {
       name: options.persist,
       baseRootfsPath,
       cacheDir,
-      sourceKey: rootDiskSourceKey(options, baseRootfsPath),
+      sourceKey: rootDiskSourceKey(options, baseRootfsPath, rootfsFromCache),
       diskMiB,
       reset: options.reset,
       logger: params.defaults.logger,

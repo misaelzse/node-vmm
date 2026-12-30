@@ -9,11 +9,13 @@
  * Usage:
  *   node scripts/test-macos-hvf.mjs
  *   NODE_VMM_KERNEL=<path> node scripts/test-macos-hvf.mjs  # skip kernel fetch
+ *   NODE_VMM_HVF_NODE=<path> npm run test:macos-hvf  # reuse entitled Node
+ *   NODE_VMM_HVF_TEST_APT=1 npm run test:macos-hvf  # also install a package
  */
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, writeFileSync, mkdirSync } from "node:fs";
-import { mkdir, rm, writeFile, readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -42,10 +44,19 @@ if (!existsSync(path.join(distDir, "src", "index.js"))) {
 // ── HVF entitlement check / re-exec ──────────────────────────────────────────
 const SIGNED_NODE = path.join(os.homedir(), ".cache", "node-vmm", "node-hvf-signed");
 const HVF_ENTITLEMENT_PLIST = path.join(os.homedir(), ".cache", "node-vmm", "hvf-entitlement.plist");
-mkdirSync(path.dirname(SIGNED_NODE), { recursive: true });
 const ALREADY_SIGNED_MARKER = process.env._NODE_VMM_HVF_SIGNED === "1";
 
+function reexecSignedNode(binary) {
+  const result = spawnSync(binary, process.argv.slice(1), {
+    stdio: "inherit",
+    env: { ...process.env, _NODE_VMM_HVF_SIGNED: "1" },
+  });
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+}
+
 if (!ALREADY_SIGNED_MARKER) {
+  if (process.env.NODE_VMM_HVF_NODE) reexecSignedNode(process.env.NODE_VMM_HVF_NODE);
   // Try to detect if we already have the entitlement by checking via codesign
   const check = spawnSync(
     "codesign",
@@ -57,6 +68,7 @@ if (!ALREADY_SIGNED_MARKER) {
     check.stderr?.includes("com.apple.security.hypervisor");
 
   if (!hasEntitlement) {
+    mkdirSync(path.dirname(SIGNED_NODE), { recursive: true });
     console.log("[setup] node missing com.apple.security.hypervisor entitlement; creating signed copy...");
     const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -74,11 +86,7 @@ if (!ALREADY_SIGNED_MARKER) {
       execFileSync("cp", [process.execPath, SIGNED_NODE]);
       execFileSync("codesign", ["--sign", "-", "--entitlements", HVF_ENTITLEMENT_PLIST, "--force", SIGNED_NODE]);
       console.log(`[setup] signed node at ${SIGNED_NODE}, re-execing...`);
-      const result = spawnSync(SIGNED_NODE, process.argv.slice(1), {
-        stdio: "inherit",
-        env: { ...process.env, _NODE_VMM_HVF_SIGNED: "1" },
-      });
-      process.exit(result.status ?? 1);
+      reexecSignedNode(SIGNED_NODE);
     } catch (error) {
       console.error("[setup] could not sign node binary:", error.message);
       console.error("");
@@ -266,7 +274,7 @@ try:
             if not require_stopped or b"stopped:" in buf:
                 ok = True
                 break
-        if proc.poll() is not None:
+        if proc.poll() is not None and not readable:
             break
 
     if ok and proc.poll() is None:
@@ -326,20 +334,20 @@ sys.exit(0 if ok and proc.returncode == 0 else 1)
 const baseDir = path.join(os.tmpdir(), `node-vmm-hvf-test-${process.pid}`);
 mkdirSync(baseDir, { recursive: true });
 
-const cacheDir = path.join(os.homedir(), ".cache", "node-vmm");
+const cacheDir = process.env.NODE_VMM_HVF_TEST_CACHE_DIR || path.join(os.homedir(), ".cache", "node-vmm");
 mkdirSync(cacheDir, { recursive: true });
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 console.log("\nnode-vmm macOS HVF E2E tests\n");
 
 // 1. Feature / doctor checks
-test("features() reports hvf backend and multi-vCPU range", () => {
+await test("features() reports hvf backend and multi-vCPU range", () => {
   const feats = features();
   assertIncludes(feats.join("\n"), "backend: hvf", "features");
   assertIncludes(feats.join("\n"), "vcpu: 1-64 on macOS/HVF; default 1", "features");
 });
 
-test("doctor() shows HVF as available", async () => {
+await test("doctor() shows HVF as available", async () => {
   const result = await doctor();
   assert(typeof result.ok === "boolean", "doctor returns ok");
   const hvfCheck = result.checks.find((c) => c.name === "hvf-api");
@@ -350,7 +358,7 @@ test("doctor() shows HVF as available", async () => {
 });
 
 // 2. probeHvf
-test("probeHvf() returns available=true", () => {
+await test("probeHvf() returns available=true", () => {
   const probe = probeHvf();
   assert(probe.backend === "hvf", "backend=hvf");
   assert(probe.arch === "arm64", "arch=arm64");
@@ -374,11 +382,9 @@ await test("resolve ARM64 kernel", async () => {
   assert(existsSync(kernelPath), `kernel exists at ${kernelPath}`);
   // ARM64 Image magic at offset 56: 0x644D5241 ("ARM\x64" little-endian)
   const buf = await readFile(kernelPath);
-  if (buf.length > 60) {
-    const magic = buf.readUInt32LE(56);
-    assert(magic === 0x644d5241, `ARM64 Image magic 0x644D5241 at offset 56 (got 0x${magic.toString(16)})`);
-  }
-  pass(`kernel at ${kernelPath} (${(existsSync(kernelPath) ? "exists" : "missing")})`);
+  assert(buf.length >= 64, "truncated ARM64 Image header");
+  const magic = buf.readUInt32LE(56);
+  assert(magic === 0x644d5241, `ARM64 Image magic 0x644D5241 at offset 56 (got 0x${magic.toString(16)})`);
 });
 
 if (!kernelPath || !existsSync(kernelPath)) {
@@ -477,13 +483,46 @@ await test("runImage captures echo output via console parsing", async () => {
   assertIncludes(result.console, "node-vmm-hvf-echo-ok", "console");
 });
 
-function interactiveCliArgs() {
+await test("mixed overlay reads preserve clean sectors and isolate guest writes", async () => {
+  // Seed only this test's private, writable disk. Force a read from the
+  // block device after changing two disjoint blocks in an overlay.
+  const run = async (cmd, sandbox) => {
+    const result = await runImage({
+      kernelPath, rootfsPath: echoRootfs, memMiB: 256, network: "none", timeoutMs: 30_000,
+      cmd: "set -e; " + cmd, sandbox,
+    });
+    assert(result.guestStatus === 0 && result.exitReason === "shutdown", result.console);
+    assert(result.restored === sandbox, "unexpected overlay mode");
+    return result.guestOutput.trim();
+  };
+  const hash = "sha256sum /fixture";
+  const clean = await run("head -c 65536 /bin/busybox > /fixture; " + hash, false);
+  assert(/^[0-9a-f]{64}/.test(clean), clean);
+  const changed = await run(
+    "for i in 2 7; do dd if=/dev/zero of=/fixture bs=4096 count=1 seek=$i conv=notrunc 2>/dev/null; done; " +
+    "expected=$(sha256sum /fixture); sync; echo 3 > /proc/sys/vm/drop_caches; " +
+    "test \"$expected\" = \"$(sha256sum /fixture)\"; " + hash, true,
+  );
+  assert(changed !== clean, "the overlay should contain different data");
+  assert(await run(hash, true) === clean, "overlay changes leaked to the base disk");
+});
+
+await test("batch deadline stops a sleeping guest without networking", async () => {
+  const result = await runImage({
+    kernelPath, rootfsPath, cmd: "sleep 15", sandbox: true,
+    memMiB: 256, network: "none", timeoutMs: 1_000,
+  });
+  assert(result.exitReason === "timeout" && result.exitReasonCode === 124, result.exitReason);
+});
+
+function interactiveCliArgs(disk = interactiveRootfs) {
   return [
     process.execPath,
     path.join(distDir, "src", "main.js"),
     "run",
     "--rootfs",
-    interactiveRootfs,
+    disk,
+    "--sandbox",
     "--kernel",
     kernelPath,
     "--cmd",
@@ -500,7 +539,7 @@ function interactiveCliArgs() {
 
 await test("interactive PTY shell accepts input and exits cleanly", async () => {
   const result = await runPythonPty(interactiveCliArgs(), {
-    events: [{ wait: "# ", send: "echo node-vmm-hvf-pty-ok\nexit\n" }],
+    events: [{ wait: "# ", send: "printf 'node-vmm-hvf-pty-%s\\n' ok\nexit\n" }],
     expects: ["node-vmm-hvf-pty-ok", "stopped:"],
   });
   assert(result.code === 0, result.output);
@@ -509,19 +548,26 @@ await test("interactive PTY shell accepts input and exits cleanly", async () => 
   assert(/stopped: (shutdown|hlt)/.test(result.output), result.output);
 });
 
-await test("interactive Ctrl-C is delivered to the guest shell", async () => {
-  const result = await runPythonPty(interactiveCliArgs(), {
+async function checkForegroundInterrupt(disk, checkTrap = false) {
+  // Commands generate their markers so that terminal echo cannot satisfy the test.
+  const trap = checkTrap ? "trap 'echo ctrl-c-guest-$((6*7))' INT\n" : "";
+  const result = await runPythonPty(interactiveCliArgs(disk), {
+    rows: 37,
+    cols: 103,
     events: [
-      { wait: "# ", send: "trap 'echo node-vmm-hvf-ctrl-c-guest-ok' INT\nsleep 30\n", delayMs: 100 },
-      { send: "\x03", delayMs: 1000 },
-      { send: "echo node-vmm-hvf-after-ctrl-c-ok\nexit\n", delayMs: 500 },
+      { wait: "# ", send: trap + "stty size; set -o | grep monitor; printf 'START-%s\\n' sleep; sleep 8\n", delayMs: 100 },
+      { wait: "START-sleep", send: "\x03", delayMs: 400 },
+      { send: "printf 'STATUS-%s\\n' \"$?\"; echo alive-$((6*7)); exit 0\n", delayMs: 400 },
     ],
-    expects: ["node-vmm-hvf-ctrl-c-guest-ok", "node-vmm-hvf-after-ctrl-c-ok", "stopped:"],
+    expects: ["37 103", "STATUS-130", "alive-42", "stopped: shutdown"],
   });
   assert(result.code === 0, result.output);
-  assertIncludes(result.output, "node-vmm-hvf-ctrl-c-guest-ok", "guest Ctrl-C trap");
-  assertIncludes(result.output, "node-vmm-hvf-after-ctrl-c-ok", "shell survived Ctrl-C");
-});
+  if (checkTrap) assertIncludes(result.output, "ctrl-c-guest-42", "guest Ctrl-C trap");
+  assert(/monitor\s+on/.test(result.output), result.output);
+  assert(!result.output.includes("job control turned off"), result.output);
+}
+
+await test("interactive Ctrl-C is delivered to the Alpine guest shell", () => checkForegroundInterrupt(interactiveRootfs, true));
 
 await test("interactive PTY applies host stty size", async () => {
   const result = await runPythonPty(interactiveCliArgs(), {
@@ -656,6 +702,51 @@ await test("runImage can apk add htop nodejs npm over slirp", async () => {
   });
 });
 
+for (const image of ["ubuntu:24.04", "debian:bookworm-slim"]) {
+  const apt = process.env.NODE_VMM_HVF_TEST_APT === "1";
+  let disk;
+  await test(`${image} configures Slirp without iproute2 and powers off${apt ? " after apt install" : ""}`, async () => {
+    const result = await withEnv("NODE_VMM_HVF_NET_BACKEND", undefined, () => runImage({
+      image,
+      kernelPath,
+      cmd: [
+        "set -e",
+        "if command -v ip || command -v ifconfig; then exit 10; fi",
+        "cat /proc/net/route /proc/net/fib_trie /etc/resolv.conf",
+        "getent ahostsv4 example.com",
+        ...(apt ? [
+          "export DEBIAN_FRONTEND=noninteractive",
+          "apt-get -o APT::Update::Error-Mode=any update",
+          "apt-get -y --no-install-recommends install hello",
+          "hello",
+        ] : []),
+      ].join("; "),
+      network: "auto",
+      memMiB: 384,
+      diskMiB: 768,
+      cacheDir: path.join(cacheDir, "oci"),
+      timeoutMs: 180_000,
+    }));
+    disk = result.rootfsPath;
+    assert(result.network.mode === "slirp", result.network.mode);
+    assert(result.guestStatus === 0, result.console);
+    assert(result.exitReason === "shutdown" && !result.console.includes("Kernel panic"), result.console);
+    assert(/eth0\s+00000000\s+0202000A/.test(result.guestOutput), result.guestOutput);
+    for (const expected of ["10.0.2.0/24", "10.0.2.15", "127.0.0.1", "nameserver 10.0.2.3"]) {
+      assertIncludes(result.guestOutput, expected, "guest networking");
+    }
+    if (apt) {
+      assertIncludes(result.guestOutput, "Hello, world!", "installed package");
+      assert(!result.console.includes("unsandboxed as root"), result.console);
+    }
+  });
+
+  await test(`${image} serial shell has job control and Ctrl-C interrupts the foreground command`, async () => {
+    assert(disk && existsSync(disk), `missing cached disk for ${image}`);
+    await checkForegroundInterrupt(disk);
+  });
+}
+
 await test("runCode on node:22-alpine works with --net auto", async () => {
   await withEnv("NODE_VMM_HVF_NET_BACKEND", undefined, async () => {
     const result = await runCode({
@@ -733,29 +824,38 @@ if (process.env.NODE_VMM_HVF_TEST_VMNET === "1") {
 }
 
 // 9. startVm / stop lifecycle
-await test("startVm starts two vCPUs and stop() terminates cleanly", async () => {
+await test("two vCPUs pause, resume repeatedly and stop while paused", async () => {
   const vm = await startVm({
     kernelPath,
     rootfsPath,
+    cmd: "sleep 30",
+    sandbox: true,
     memMiB: 384,
     cpus: 2,
     network: "none",
-    timeoutMs: 0, // no timeout — we will stop it
+    timeoutMs: 60_000,
   });
 
   assert(typeof vm.state === "function", "vm.state is function");
   assert(typeof vm.stop === "function", "vm.stop is function");
   assert(typeof vm.wait === "function", "vm.wait is function");
 
-  // Give the VM a moment to start booting
-  await new Promise((resolve) => setTimeout(resolve, 2_000));
-
-  // Stop the VM
-  await vm.stop();
-  const result = await vm.wait();
-
-  assert(typeof result.exitReason === "string", "exitReason is string");
-  assert(vm.state() === "exited", `state is exited (got ${vm.state()})`);
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    for (let i = 0; i < 10; i++) {
+      await vm.pause();
+      assert(vm.state() === "paused", vm.state());
+      await vm.resume();
+      assert(vm.state() === "running", vm.state());
+    }
+    await vm.pause();
+    await vm.stop();
+    const result = await vm.wait();
+    assert(result.exitReason === "host-stop", result.exitReason);
+    assert(vm.state() === "exited", `state is exited (got ${vm.state()})`);
+  } finally {
+    if (vm.state() !== "exited") await vm.stop();
+  }
 });
 
 // ── Cleanup ───────────────────────────────────────────────────────────────────

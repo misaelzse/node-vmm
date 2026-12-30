@@ -48,6 +48,7 @@ import nodeVmmDefault, {
   runImage,
   runKvmVmControlled,
   snapshot,
+  VERSION,
   assertRootfsBuildSupportedForCapabilities,
   validateRootfsOptionsForCapabilities,
   validateRootfsRuntimeForCapabilities,
@@ -212,6 +213,13 @@ test("virtio-mmio kernel args place attached disks and net devices after the roo
   assert.throws(() => virtioNetKernelArg(1.5), /attached disk count/);
 });
 
+test("the CLI and SDK report the package version used to select prebuilt images", async () => {
+  const { readPackageVersion } = await import("../src/prebuilt-rootfs.js");
+  assert.equal(VERSION, await readPackageVersion());
+  const cli = await runCommand(process.execPath, [path.resolve("dist/src/main.js"), "--version"], { capture: true });
+  assert.equal(cli.stdout.trim(), "node-vmm " + VERSION);
+});
+
 test("renderInitScript supports batch and interactive modes", () => {
   const batch = renderInitScript({ commandLine: "echo hi", workdir: "/" });
   assert.match(batch, /node-vmm-command\.out/);
@@ -260,6 +268,19 @@ test("renderInitScript supports batch and interactive modes", () => {
   assert.match(interactive, /export COLUMNS="\$NODE_VMM_TTY_COLS"/);
   assert.equal(interactive, renderInitScript({ commandLine: "/bin/sh", workdir: "/" }));
   assert.match(renderInitScript({ commandLine: 'echo "$HOME"', workdir: "srv/app" }), /cd 'srv\/app'/);
+});
+
+test("guest init preserves BusyBox and Windows routes alongside minimal distro fallbacks", async () => {
+  const script = renderInitScript({ commandLine: "/bin/sh", workdir: "/" });
+  assert.match(script, /command -v ip\s[^]*elif command -v ifconfig\s[^]*elif command -v perl\s/);
+  assert.match(script, /configure\("lo", "127\.0\.0\.1\/8"\)/);
+  assert.match(script, /NODE_VMM_WINDOWS_CONSOLE" != "1"[^\n]+setsid --version[^\n]+util-linux/);
+  assert.match(script, /\/node-vmm\/console \/bin\/sh -i[^]*setsid -cw "\$node_vmm_login"[^]*using serial getty/);
+  assert.match(script, /! poweroff -f[^\n]+! reboot -f[^\n]+\[ "\$\$" = 1 \][^\n]+command -v perl/);
+  assert.doesNotMatch(script, /99node-vmm|Acquire::ForceIPv4|Pipeline-Depth/);
+  if (process.platform !== "win32") {
+    await runCommand("/bin/sh", ["-n"], { input: script, capture: true });
+  }
 });
 
 test("parseImageReference handles short Docker Hub names", () => {
@@ -875,10 +896,9 @@ test("SDK validates missing options before doing expensive work", async () => {
   }
   await assert.rejects(() => prepareSandbox({ kernel: "vmlinux", net: "none" }), /prepare requires/);
   await assert.rejects(() => createSnapshot({ kernel: "vmlinux", output: "snapshot", net: "none" }), /snapshot create requires/);
-  if (process.platform === "linux") {
-    assert.throws(() => ramSnapshotSmoke({ snapshotDir: "" }), /snapshotDir is required/);
-    assert.throws(() => dirtyRamSnapshotSmoke({ snapshotDir: "" }), /snapshotDir is required/);
-  }
+  // Argument validation runs before the platform-specific native backend.
+  assert.throws(() => ramSnapshotSmoke({ snapshotDir: "" }), /snapshotDir is required/);
+  assert.throws(() => dirtyRamSnapshotSmoke({ snapshotDir: "" }), /snapshotDir is required/);
   assert.equal(build, buildRootfsImage);
   assert.equal(prepare, prepareSandbox);
   assert.equal(createSandbox, prepareSandbox);
@@ -1509,6 +1529,20 @@ test("buildOrReuseRootfs cache hit returns the cached path without rebuilding (n
     assert.equal(result.built, false);
     assert.equal(result.rootfsPath, cachedFile);
     assert.equal(buildLogged, false, "build path must not log on cache hit");
+    for (const platformArch of ["arm64", "amd64"]) {
+      const explicit = { ...options, platformArch };
+      const key = rootfsCacheKey(explicit);
+      await writeFile(path.join(rootfsCacheRoot, `${key}.ext4`), "fake-rootfs", { mode: 0o600 });
+      const hit = await buildOrReuseRootfs({
+        options: explicit,
+        source: { contextDir: cacheDir },
+        output: path.join(cacheDir, "should-not-be-written.ext4"),
+        tempDir: cacheDir,
+        cacheDir,
+      });
+      assert.equal(hit.fromCache, true);
+      assert.equal(hit.resizeRootfs, platformArch === "amd64");
+    }
     // Output path should NOT have been written; the cache file is reused
     // verbatim. If it had, the WSL2 path would have run.
     assert.equal(await pathExists(path.join(cacheDir, "should-not-be-written.ext4")), false);

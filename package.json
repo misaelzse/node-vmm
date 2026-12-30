@@ -115,6 +115,7 @@
     "test:whp-apps": "npm run build && node scripts/whp-app-smoke.mjs",
     "test:macos-hvf": "npm run build && node scripts/test-macos-hvf.mjs",
     "bench:boot-run": "npm run build && node bench/boot-run.mjs",
+    "bench:macos-hvf": "npm run build >&2 && node bench/macos-hvf.mjs",
     "bench:restore": "npm run build && node bench/restore.mjs",
     "bench:hot-sandbox": "npm run build && node bench/hot-sandbox.mjs",
     "bench:node-code": "npm run build && node bench/node-code.mjs",

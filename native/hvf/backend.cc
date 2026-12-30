@@ -2,6 +2,7 @@
 #include <node_api.h>
 
 #include <Hypervisor/Hypervisor.h>
+#include <os/os_sync_wait_on_address.h>
 #include <vmnet/vmnet.h>
 #include <dispatch/dispatch.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -28,6 +29,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -64,6 +66,7 @@ constexpr uint64_t kVirtioMmioBase    = 0x0A000000ULL;
 constexpr uint64_t kVirtioMmioSize    = 0x200ULL;
 constexpr uint64_t kVirtioMmioStride  = 0x200ULL;
 constexpr uint32_t kVirtioMmioCount   = 32;
+constexpr uint32_t kMaxVcpus          = 64;
 constexpr uint32_t kVirtioBlkSlot     = 0;
 constexpr uint32_t kVirtioNetSlot     = 1;
 constexpr uint64_t kVirtioBlkBase     = kVirtioMmioBase + kVirtioBlkSlot * kVirtioMmioStride;
@@ -254,29 +257,12 @@ static inline void WriteU32BE(uint8_t* p, uint32_t v) { p[0]=v>>24; p[1]=v>>16; 
 static inline void WriteU64BE(uint8_t* p, uint64_t v) { WriteU32BE(p,uint32_t(v>>32)); WriteU32BE(p+4,uint32_t(v)); }
 
 // ─── File helpers ─────────────────────────────────────────────────────────────
-std::vector<uint8_t> ReadFile(const std::string& path) {
-  Fd fd(open(path.c_str(), O_RDONLY | O_CLOEXEC));
-  CheckErr(fd.get(), "open " + path);
-  struct stat st {};
-  CheckErr(fstat(fd.get(), &st), "stat " + path);
-  Check(st.st_size >= 0, "negative file size: " + path);
-  std::vector<uint8_t> data(static_cast<size_t>(st.st_size));
-  size_t done = 0;
-  while (done < data.size()) {
-    ssize_t n = read(fd.get(), data.data() + done, data.size() - done);
-    if (n < 0 && errno == EINTR) continue;
-    Check(n > 0, ErrnoMessage("read " + path));
-    done += static_cast<size_t>(n);
-  }
-  return data;
-}
-
 void PreadAll(int fd, uint8_t* dst, size_t len, off_t off) {
   size_t done = 0;
   while (done < len) {
     ssize_t n = pread(fd, dst + done, len - done, off + static_cast<off_t>(done));
     if (n < 0 && errno == EINTR) continue;
-    Check(n > 0, ErrnoMessage("pread disk"));
+    if (n <= 0) throw std::runtime_error(n == 0 ? "unexpected EOF reading disk" : ErrnoMessage("pread disk"));
     done += static_cast<size_t>(n);
   }
 }
@@ -286,7 +272,7 @@ void PwriteAll(int fd, const uint8_t* src, size_t len, off_t off) {
   while (done < len) {
     ssize_t n = pwrite(fd, src + done, len - done, off + static_cast<off_t>(done));
     if (n < 0 && errno == EINTR) continue;
-    Check(n > 0, ErrnoMessage("pwrite disk"));
+    if (n <= 0) throw std::runtime_error(ErrnoMessage("pwrite disk"));
     done += static_cast<size_t>(n);
   }
 }
@@ -815,34 +801,28 @@ class FdtBuilder {
 //  offset 8:  text_offset (uint64_t)
 //  offset 16: image_size (uint64_t)
 //  offset 56: magic = 0x644D5241 ("ARM\x64")
-struct Arm64ImageInfo {
-  uint64_t load_offset; // text_offset from header (or 0x80000 default)
-  uint64_t image_size;
-  std::vector<uint8_t> data;
-};
+void LoadArm64Image(const std::string& path, GuestMemory& mem) {
+  Fd fd(open(path.c_str(), O_RDONLY | O_CLOEXEC));
+  CheckErr(fd.get(), "open " + path);
+  struct stat st {};
+  CheckErr(fstat(fd.get(), &st), "stat " + path);
+  Check(st.st_size >= 64, "ARM64 Image too small");
+  const size_t size = static_cast<size_t>(st.st_size);
+  Check(kKernelOffset <= mem.size() && size <= mem.size() - kKernelOffset,
+        "ARM64 Image too large for guest RAM");
 
-Arm64ImageInfo LoadArm64Image(const std::string& path, GuestMemory& mem) {
-  std::vector<uint8_t> data = ReadFile(path);
-  Check(data.size() >= 64, "ARM64 Image too small");
-  constexpr uint32_t kArm64Magic = 0x644D5241;
-  uint32_t magic = ReadU32(data.data() + 56);
-  Check(magic == kArm64Magic, "not an ARM64 Image (bad magic at offset 56)");
-
-  uint64_t text_offset = ReadU64(data.data() + 8);
-  uint64_t image_size  = ReadU64(data.data() + 16);
-  if (image_size == 0) image_size = static_cast<uint64_t>(data.size());
-  if (text_offset == 0) text_offset = 0x80000; // default for 2MiB-aligned images
-
-  // Load at kRamBase + kKernelOffset (we always use 4MiB offset)
-  uint64_t load_gpa = kKernelOffset;
-  Check(load_gpa + data.size() <= mem.size(), "ARM64 Image too large for guest RAM");
-  memcpy(mem.ptr(load_gpa, data.size()), data.data(), data.size());
-
-  Arm64ImageInfo info;
-  info.load_offset = load_gpa;
-  info.image_size  = image_size;
-  info.data        = std::move(data);
-  return info;
+  // Read straight into the fixed 4 MiB load offset before starting any
+  // vCPU. No second kernel-sized allocation or copy lives with the VM.
+  uint8_t* image = mem.ptr(kKernelOffset, size);
+  size_t done = 0;
+  while (done < size) {
+    ssize_t n = read(fd.get(), image + done, size - done);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) throw std::runtime_error(ErrnoMessage("read " + path));
+    if (n == 0) throw std::runtime_error("unexpected EOF reading ARM64 Image");
+    done += static_cast<size_t>(n);
+  }
+  Check(ReadU32(image + 56) == 0x644D5241, "not an ARM64 Image (bad magic at offset 56)");
 }
 
 // ─── ESR decode helpers ───────────────────────────────────────────────────────
@@ -1723,18 +1703,6 @@ class VirtioBlk {
     uint64_t last = off + static_cast<uint64_t>(len) - 1;
     for (uint64_t s = off/512; s <= last/512; s++) mark_dirty(s);
   }
-  void prepare_partial_overlay(uint64_t off, size_t len) {
-    if (!has_overlay() || len == 0) return;
-    uint64_t end = off + static_cast<uint64_t>(len);
-    std::array<uint8_t,512> buf{};
-    for (uint64_t s = off/512; s <= (end-1)/512; s++) {
-      uint64_t ss = s*512;
-      bool full = off<=ss && end>=ss+512;
-      if (full || sector_dirty(s)) continue;
-      PreadAll(base_fd_.get(), buf.data(), 512, static_cast<off_t>(ss));
-      PwriteAll(overlay_fd_.get(), buf.data(), 512, static_cast<off_t>(ss));
-    }
-  }
   uint64_t DiskOffset(uint64_t sector, size_t len, const char* op) const {
     Check(sector <= std::numeric_limits<uint64_t>::max() / 512ULL,
           std::string("virtio-blk ") + op + " sector offset overflow");
@@ -1751,21 +1719,21 @@ class VirtioBlk {
   void ReadDisk(uint64_t sector, uint8_t* dst, size_t len) {
     uint64_t off = DiskOffset(sector, len, "read");
     if (!has_overlay()) { PreadAll(base_fd_.get(), dst, len, static_cast<off_t>(off)); return; }
-    size_t done = 0;
-    while (done < len) {
-      uint64_t cur = off + done;
-      uint64_t s = cur / 512;
-      size_t in = static_cast<size_t>(cur % 512);
-      size_t chunk = std::min(len-done, size_t(512)-in);
-      int fd = sector_dirty(s) ? overlay_fd_.get() : base_fd_.get();
-      PreadAll(fd, dst+done, chunk, static_cast<off_t>(cur));
-      done += chunk;
+    // process_request rejects unaligned descriptors. Read each contiguous
+    // run from its backing file, splitting only at clean/dirty transitions.
+    const size_t count = len / 512;
+    for (size_t first = 0; first < count;) {
+      const bool dirty = sector_dirty(sector + first);
+      size_t end = first + 1;
+      while (end < count && sector_dirty(sector + end) == dirty) ++end;
+      PreadAll(dirty ? overlay_fd_.get() : base_fd_.get(), dst + first * 512,
+               (end - first) * 512, static_cast<off_t>(off + first * 512));
+      first = end;
     }
   }
   void WriteDisk(uint64_t sector, const uint8_t* src, size_t len) {
     Check(!read_only_, "virtio-blk write on read-only disk");
     uint64_t off = DiskOffset(sector, len, "write");
-    prepare_partial_overlay(off, len);
     PwriteAll(write_fd(), src, len, static_cast<off_t>(off));
     mark_dirty_range(off, len);
   }
@@ -1942,6 +1910,7 @@ class VirtioNet {
 
   void drain_notify() {
     std::lock_guard<std::mutex> lk(notify_mu_);
+    if (!notify_pending_) return;
     uint8_t buf[64];
     for (;;) {
       ssize_t n = read(notify_read_.get(), buf, sizeof(buf));
@@ -2209,7 +2178,8 @@ class VirtioNet {
 #if NODE_VMM_HAVE_SLIRP
     if (!slirp_) return;
     uint32_t timeout = 0;
-    SlirpPollSet poll_set;
+    auto& poll_set = slirp_poll_set_;
+    poll_set.fds.clear();
     slirp_pollfds_fill_socket(slirp_, &timeout, &VirtioNet::slirp_add_poll_cb, &poll_set);
     int rc = 0;
     if (!poll_set.fds.empty()) {
@@ -2475,6 +2445,7 @@ class VirtioNet {
 #if NODE_VMM_HAVE_SLIRP
   Slirp* slirp_{nullptr};
   SlirpCb slirp_cb_{};
+  SlirpPollSet slirp_poll_set_;
 #endif
   uint32_t max_packet_size_{kMaxFrameSize};
   Fd notify_read_;
@@ -2620,6 +2591,18 @@ struct RunControl {
     return __atomic_load_n(&words[0], __ATOMIC_SEQ_CST);
   }
 
+  // The SDK wakes the monitor and paused vCPUs after storing a new command.
+  // Compare-and-wait avoids losing a wake between the check and sleep. Keep
+  // a bounded wait for direct runVm callers that only write the shared word.
+  void wait_for_change(int32_t expected) const {
+    os_sync_wait_on_address_with_timeout(words, expected, sizeof(*words),
+        OS_SYNC_WAIT_ON_ADDRESS_NONE, OS_CLOCK_MACH_ABSOLUTE_TIME, 10'000'000);
+  }
+
+  void wake() const {
+    if (enabled()) os_sync_wake_by_address_all(words, sizeof(*words), OS_SYNC_WAKE_BY_ADDRESS_NONE);
+  }
+
   void set_state(int32_t state) const {
     if (enabled()) {
       __atomic_store_n(&words[1], state, __ATOMIC_SEQ_CST);
@@ -2633,11 +2616,7 @@ struct RunControl {
   }
 };
 
-static RunControl GetRunControl(napi_env env, napi_value obj) {
-  if (!HasNamed(env, obj, "control")) return {};
-  napi_value value; napi_get_named_property(env, obj, "control", &value);
-  if (IsNullish(env, value)) return {};
-
+static RunControl ReadRunControl(napi_env env, napi_value value) {
   bool is_typedarray = false;
   Check(napi_is_typedarray(env, value, &is_typedarray) == napi_ok, "napi_is_typedarray control failed");
   Check(is_typedarray, "control must be an Int32Array");
@@ -2652,6 +2631,14 @@ static RunControl GetRunControl(napi_env env, napi_value obj) {
   Check(type == napi_int32_array, "control must be an Int32Array");
   Check(length >= 2, "control Int32Array must have at least 2 entries");
   return {reinterpret_cast<int32_t*>(data), length};
+}
+
+static RunControl GetRunControl(napi_env env, napi_value obj) {
+  if (!HasNamed(env, obj, "control")) return {};
+  napi_value value;
+  napi_get_named_property(env, obj, "control", &value);
+  if (IsNullish(env, value)) return {};
+  return ReadRunControl(env, value);
 }
 
 struct ControlExitGuard {
@@ -2799,6 +2786,19 @@ class SignalIgnoreGuard {
 static napi_value ThrowError(napi_env env, const std::string& msg) {
   napi_throw_error(env, nullptr, msg.c_str());
   return nullptr;
+}
+
+static napi_value WakeHvfControl(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value control;
+  napi_get_cb_info(env, info, &argc, &control, nullptr, nullptr);
+  if (argc != 1) return ThrowError(env, "wakeHvfControl requires a control Int32Array");
+  try {
+    ReadRunControl(env, control).wake();
+    return nullptr;
+  } catch (const std::exception& e) {
+    return ThrowError(env, e.what());
+  }
 }
 
 // ─── ProbeHvf ─────────────────────────────────────────────────────────────────
@@ -3151,7 +3151,7 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
 
 	  if (kernel_path.empty()) return ThrowError(env, "kernelPath is required");
 		  if (rootfs_path.empty()) return ThrowError(env, "rootfsPath is required");
-		  if (cpus < 1 || cpus > 64) return ThrowError(env, "HVF backend supports 1-64 vCPUs");
+    if (cpus < 1 || cpus > kMaxVcpus) return ThrowError(env, "HVF backend supports 1-64 vCPUs");
 		  control.set_state(kControlStateStarting);
 		  ControlExitGuard control_exit_guard{control};
 
@@ -3197,7 +3197,7 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
 	    GuestMemory mem(static_cast<uint8_t*>(ram), static_cast<size_t>(mem_bytes));
 
     // ── Load ARM64 kernel ──────────────────────────────────────────────────────
-    Arm64ImageInfo kernel = LoadArm64Image(kernel_path, mem);
+    LoadArm64Image(kernel_path, mem);
 
     // ── Build DTB ─────────────────────────────────────────────────────────────
     FdtBuilder fdt_builder;
@@ -3256,21 +3256,12 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
 	      net_dev->start(tap_name, net_host_ip, net_guest_ip, net_netmask, net_dns, net_port_forwards);
 	    }
 
-    uint64_t entry_ipa = kRamBase + kernel.load_offset;
+    uint64_t entry_ipa = kRamBase + kKernelOffset;
 	    uint64_t dtb_ipa   = kRamBase + kDtbOffset;
 
 	    std::vector<HvfCpuSlot> cpu_slots(cpus);
 	    std::vector<std::thread> vcpu_threads;
     vcpu_threads.reserve(cpus);
-    struct ThreadJoinGuard {
-      std::vector<std::thread>& threads;
-      ~ThreadJoinGuard() {
-        for (auto& thread : threads) {
-          if (thread.joinable()) thread.join();
-        }
-      }
-    } vcpu_join_guard{vcpu_threads};
-
     std::mutex lifecycle_mu;
 	    std::condition_variable lifecycle_cv;
 	    bool start_vcpus = false;
@@ -3282,27 +3273,25 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
     int exit_reason_code = -1;
     std::atomic<bool> stop_requested{false};
     std::atomic<bool> result_set{false};
-    std::atomic<int> cancel_reason{0}; // 1=timeout, 2=stop, 3=pause
     std::atomic<uint64_t> runs{0};
     std::mutex device_mu;
     SignalIgnoreGuard sigint_guard(SIGINT, interactive);
     TerminalRawMode raw_mode(interactive);
 
-	    auto wake_all_vcpus = [&]() {
-      std::vector<hv_vcpu_t> live_vcpus;
-      {
-        std::lock_guard<std::mutex> lk(lifecycle_mu);
-        live_vcpus.reserve(cpu_slots.size());
-        for (const auto& slot : cpu_slots) {
-          if (slot.live && slot.vcpu != 0) {
-            live_vcpus.push_back(slot.vcpu);
-          }
-        }
+    auto wake_running_locked = [&]() {
+      // HVF can assign ID 0 to the boot CPU. Keep the lifecycle lock
+      // through the exit request so a live ID cannot be destroyed mid-call.
+      std::array<hv_vcpu_t, kMaxVcpus> live_vcpus;
+      uint32_t count = 0;
+      for (const auto& slot : cpu_slots) {
+        if (slot.live && slot.powered && !slot.paused) live_vcpus[count++] = slot.vcpu;
       }
-      if (!live_vcpus.empty()) {
-        hv_vcpus_exit(live_vcpus.data(), static_cast<uint32_t>(live_vcpus.size()));
-      }
-	    };
+      if (count) hv_vcpus_exit(live_vcpus.data(), count);
+    };
+    auto wake_all_vcpus = [&]() {
+      std::lock_guard<std::mutex> lk(lifecycle_mu);
+      wake_running_locked();
+    };
     if (net_dev) {
       net_dev->set_wake_callback(wake_all_vcpus);
     }
@@ -3314,9 +3303,15 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
         exit_reason_name = reason;
         exit_reason_code = code;
       }
-      stop_requested.store(true, std::memory_order_relaxed);
+      {
+        // The predicate and notification must not race a secondary CPU
+        // entering its powered-off wait or the host waiting on a deadline.
+        std::lock_guard<std::mutex> lk(lifecycle_mu);
+        stop_requested.store(true, std::memory_order_relaxed);
+        wake_running_locked();
+      }
       lifecycle_cv.notify_all();
-      wake_all_vcpus();
+      control.wake();
     };
 
     auto poll_devices = [&]() {
@@ -3327,30 +3322,25 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
       }
     };
 
-    auto handle_pause_if_requested = [&](uint32_t cpu_index) {
-      if (!control.enabled() || control.command() != kControlPause) return false;
+    auto pause_vcpu = [&](uint32_t cpu_index) {
       {
         std::lock_guard<std::mutex> lk(lifecycle_mu);
-        if (!cpu_slots[cpu_index].paused) {
-          cpu_slots[cpu_index].paused = true;
-          paused_vcpus++;
-        }
+        cpu_slots[cpu_index].paused = true;
+        paused_vcpus++;
         if (paused_vcpus >= PoweredCpuCountLocked(cpu_slots)) {
           control.set_state(kControlStatePaused);
         }
       }
       while (!stop_requested.load(std::memory_order_relaxed) && control.command() == kControlPause) {
-        struct timespec ts{0, 10 * 1000000L};
-        nanosleep(&ts, nullptr);
+        control.wait_for_change(kControlPause);
       }
       {
         std::lock_guard<std::mutex> lk(lifecycle_mu);
-        if (cpu_slots[cpu_index].paused) {
-          cpu_slots[cpu_index].paused = false;
-          if (paused_vcpus > 0) paused_vcpus--;
+        cpu_slots[cpu_index].paused = false;
+        if (--paused_vcpus == 0 && control.command() == kControlRun && !stop_requested.load()) {
+          control.set_state(kControlStateRunning);
         }
       }
-      return stop_requested.load(std::memory_order_relaxed);
     };
 
     auto trap_reason = [](const char* prefix, uint32_t ec, uint64_t syndrome, uint64_t ipa, uint64_t pc) {
@@ -3465,7 +3455,7 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
 	          }
 
           InitVcpuRegisters(vcpu, cpu_index, start_pc, start_x0);
-          control.set_state(kControlStateRunning);
+          if (cpu_index == 0 && control.command() == kControlRun) control.set_state(kControlStateRunning);
 
           uint32_t debug_exit_logs = 0;
           uint32_t debug_psci_logs = 0;
@@ -3481,13 +3471,14 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
             if (control.enabled()) {
               int32_t command = control.command();
               if (command == kControlStop) {
-                cancel_reason.store(2, std::memory_order_relaxed);
                 control.set_state(kControlStateStopping);
                 request_stop("host-stop", 0);
                 break;
               }
-              if (handle_pause_if_requested(cpu_index)) break;
-              control.set_state(kControlStateRunning);
+              if (command == kControlPause) {
+                pause_vcpu(cpu_index);
+                continue;
+              }
             }
 
 	            raw_mode.restore_after_sigcont();
@@ -3541,8 +3532,6 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
             }
 
             if (reason == HV_EXIT_REASON_CANCELED) {
-              if (stop_requested.load(std::memory_order_relaxed)) break;
-              if (cancel_reason.load(std::memory_order_relaxed) == 3) continue;
               continue;
             }
 
@@ -3627,7 +3616,9 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
 	                    std::lock_guard<std::mutex> lk(lifecycle_mu);
 	                    cpu_slots[cpu_index].powered = false;
 	                    cpu_slots[cpu_index].state = PsciCpuState::Off;
-	                    cpu_slots[cpu_index].paused = false;
+                    if (control.command() == kControlPause && paused_vcpus >= PoweredCpuCountLocked(cpu_slots)) {
+                      control.set_state(kControlStatePaused);
+                    }
                     cpu_powered_off = true;
                   }
                   lifecycle_cv.notify_all();
@@ -3645,10 +3636,7 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
               if (ec == 0x01) {
                 uint64_t pc = 0; hv_vcpu_get_reg(vcpu, HV_REG_PC, &pc);
                 hv_vcpu_set_reg(vcpu, HV_REG_PC, pc + 4);
-                {
-                  std::lock_guard<std::mutex> device_lk(device_mu);
-                  if (net_dev && net_dev->enabled()) net_dev->poll_rx();
-                }
+                // poll_devices() runs at the top of the next iteration.
                 struct timespec ts{0, 100000};
                 nanosleep(&ts, nullptr);
                 continue;
@@ -3750,6 +3738,25 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
 	      }
 	    };
 
+    // Join before any of the captured callbacks, locks or state go out of
+    // scope, including when only part of the CPU set could be created.
+    struct ThreadJoinGuard {
+      std::vector<std::thread>& threads;
+      decltype(request_stop)& stop;
+      void join() {
+        for (auto& thread : threads) {
+          if (thread.joinable()) thread.join();
+        }
+        threads.clear();
+      }
+      ~ThreadJoinGuard() {
+        if (!threads.empty()) {
+          stop("hv-error", -1);
+          join();
+        }
+      }
+    } vcpu_join_guard{vcpu_threads, request_stop};
+
     for (uint32_t i = 0; i < cpus; i++) {
       vcpu_threads.emplace_back(vcpu_main, i);
     }
@@ -3770,16 +3777,15 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
     std::thread monitor_thread;
     MonitorThreadGuard monitor_guard{monitor_done, monitor_thread};
     bool needs_network_wake = net_dev && net_dev->enabled();
-    if (timeout_ms > 0 || control.enabled() || needs_network_wake) {
+    if (control.enabled() || needs_network_wake) {
       uint64_t start_us = MonotonicMicros();
-      monitor_thread = std::thread([timeout_ms, start_us, needs_network_wake, &control, &cancel_reason, &monitor_done, &request_stop, &wake_all_vcpus,
+      monitor_thread = std::thread([timeout_ms, start_us, needs_network_wake, &control, &monitor_done, &request_stop, &wake_all_vcpus,
                                     timeout_extension_us = uint64_t(0), pause_active = false, pause_start_us = uint64_t(0)]() mutable {
         while (!monitor_done.load(std::memory_order_relaxed)) {
           uint64_t now_us = MonotonicMicros();
+          int32_t command = control.command();
           if (control.enabled()) {
-            int32_t command = control.command();
             if (command == kControlStop) {
-              cancel_reason.store(2, std::memory_order_relaxed);
               control.set_state(kControlStateStopping);
               request_stop("host-stop", 0);
               return;
@@ -3789,8 +3795,6 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
                 pause_active = true;
                 pause_start_us = now_us;
               }
-              cancel_reason.store(3, std::memory_order_relaxed);
-              wake_all_vcpus();
             } else if (pause_active) {
               timeout_extension_us += now_us - pause_start_us;
               pause_active = false;
@@ -3801,16 +3805,19 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
             uint64_t deadline_us = start_us + uint64_t(timeout_ms) * 1000ULL +
                                    timeout_extension_us + paused_us;
             if (now_us >= deadline_us) {
-              cancel_reason.store(1, std::memory_order_relaxed);
               request_stop("timeout", 124);
               return;
             }
           }
-          if (needs_network_wake) {
+          if (needs_network_wake || pause_active) {
             wake_all_vcpus();
           }
-          struct timespec ts{0, 10 * 1000000L};
-          nanosleep(&ts, nullptr);
+          if (control.enabled()) {
+            control.wait_for_change(command);
+          } else {
+            struct timespec ts{0, 10 * 1000000L};
+            nanosleep(&ts, nullptr);
+          }
         }
       });
     }
@@ -3861,9 +3868,18 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
       });
     }
 
-    for (auto& thread : vcpu_threads) {
-      if (thread.joinable()) thread.join();
+    // Batch VMs with no control channel or networking need only a deadline.
+    // The caller can wait for shutdown directly, without a polling thread
+    // or another 10 ms tick before returning a completed guest.
+    if (!monitor_thread.joinable() && timeout_ms > 0) {
+      std::unique_lock<std::mutex> lk(lifecycle_mu);
+      if (!lifecycle_cv.wait_for(lk, std::chrono::milliseconds(timeout_ms),
+                                 [&] { return stop_requested.load(std::memory_order_relaxed); })) {
+        lk.unlock();
+        request_stop("timeout", 124);
+      }
     }
+    vcpu_join_guard.join();
     input_guard.stop();
     monitor_guard.stop();
     if (!thread_error.empty()) {
@@ -3891,14 +3907,16 @@ static napi_value RunVm(napi_env env, napi_callback_info info) {
 extern "C" {
 
 static napi_value Init(napi_env env, napi_value exports) {
-  napi_value fn_probe, fn_run, fn_fdt_smoke, fn_pl011_smoke, fn_device_smoke;
+  napi_value fn_probe, fn_run, fn_wake, fn_fdt_smoke, fn_pl011_smoke, fn_device_smoke;
   napi_create_function(env, "probeHvf", NAPI_AUTO_LENGTH, ProbeHvf, nullptr, &fn_probe);
   napi_create_function(env, "runVm",    NAPI_AUTO_LENGTH, RunVm,    nullptr, &fn_run);
+  napi_create_function(env, "wakeHvfControl", NAPI_AUTO_LENGTH, WakeHvfControl, nullptr, &fn_wake);
   napi_create_function(env, "hvfFdtSmoke", NAPI_AUTO_LENGTH, HvfFdtSmoke, nullptr, &fn_fdt_smoke);
   napi_create_function(env, "hvfPl011Smoke", NAPI_AUTO_LENGTH, HvfPl011Smoke, nullptr, &fn_pl011_smoke);
   napi_create_function(env, "hvfDeviceSmoke", NAPI_AUTO_LENGTH, HvfDeviceSmoke, nullptr, &fn_device_smoke);
   napi_set_named_property(env, exports, "probeHvf", fn_probe);
   napi_set_named_property(env, exports, "runVm",    fn_run);
+  napi_set_named_property(env, exports, "wakeHvfControl", fn_wake);
   napi_set_named_property(env, exports, "hvfFdtSmoke", fn_fdt_smoke);
   napi_set_named_property(env, exports, "hvfPl011Smoke", fn_pl011_smoke);
   napi_set_named_property(env, exports, "hvfDeviceSmoke", fn_device_smoke);

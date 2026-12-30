@@ -1,0 +1,668 @@
+{
+  "date": "2026-12-30T04:14:31.019Z",
+  "host": {
+    "cpu": "Apple M1 Pro",
+    "macOS": "27.2.1",
+    "node": "v24.9.0"
+  },
+  "kernel": {
+    "name": "gocracker-guest-standard-arm64-Image",
+    "sha256": "5dfb3277fe5a689fef72c6058a8d2543311950e600703969708c3eeccd48a518"
+  },
+  "machine": {
+    "cpus": 1,
+    "memMiB": 256,
+    "diskMiB": 768,
+    "platformArch": "arm64",
+    "prebuilt": "off"
+  },
+  "cold": 3,
+  "warm": 5,
+  "cycles": 20,
+  "boot": [
+    {
+      "image": "alpine:3.20",
+      "cmd": "echo node-vmm-bench-ok",
+      "network": "none",
+      "cold": [
+        {
+          "totalMs": 3524.442,
+          "prepareMs": 3139.902,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 2445.206,
+          "prepareMs": 2128.377,
+          "runs": 860,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 2629.159,
+          "prepareMs": 2236.397,
+          "runs": 860,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        }
+      ],
+      "warm": [
+        {
+          "totalMs": 339.89,
+          "prepareMs": 1.044,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 340.113,
+          "prepareMs": 3.889,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 331.128,
+          "prepareMs": 1.403,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 320.065,
+          "prepareMs": 0.698,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 319.081,
+          "prepareMs": 2.328,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 316.128,
+          "prepareMs": 1.119,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 316.525,
+          "prepareMs": 1.024,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 319.424,
+          "prepareMs": 0.666,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 314.874,
+          "prepareMs": 0.708,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 338.152,
+          "prepareMs": 1.104,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 319.018,
+          "prepareMs": 1.296,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 328.548,
+          "prepareMs": 0.673,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 294.755,
+          "prepareMs": 0.67,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 307.986,
+          "prepareMs": 0.657,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 295.993,
+          "prepareMs": 0.553,
+          "runs": 857,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        }
+      ],
+      "blobs": [
+        "sha256_3f26bc2dec0b515f1c2818f6e13a8f1da1f88179a008445d4e587233386bff78",
+        "sha256_ab3fe4defd29ba6231229a4d41440ac8bde8218e85870e53876277faa24b35c4"
+      ],
+      "coldMs": {
+        "n": 3,
+        "min": 2445.206,
+        "median": 2629.159,
+        "p95": 3524.442,
+        "max": 3524.442
+      },
+      "warmMs": {
+        "n": 15,
+        "min": 294.755,
+        "median": 319.081,
+        "p95": 340.113,
+        "max": 340.113
+      }
+    },
+    {
+      "image": "ubuntu:24.04",
+      "cmd": "echo node-vmm-bench-ok",
+      "network": "none",
+      "cold": [
+        {
+          "totalMs": 5277.259,
+          "prepareMs": 4735.377,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 6567.677,
+          "prepareMs": 5992.501,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 6588.388,
+          "prepareMs": 6009.697,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        }
+      ],
+      "warm": [
+        {
+          "totalMs": 321.365,
+          "prepareMs": 1.069,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 352.846,
+          "prepareMs": 0.618,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 380.261,
+          "prepareMs": 2.563,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 346.694,
+          "prepareMs": 0.77,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 469.552,
+          "prepareMs": 0.668,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 343.281,
+          "prepareMs": 0.98,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 338.575,
+          "prepareMs": 0.51,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 360.31,
+          "prepareMs": 0.631,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 337.168,
+          "prepareMs": 0.71,
+          "runs": 1217,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 360.039,
+          "prepareMs": 0.792,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 349.61,
+          "prepareMs": 1.598,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 323.283,
+          "prepareMs": 0.553,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 332.297,
+          "prepareMs": 0.849,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 327.985,
+          "prepareMs": 0.796,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 340.381,
+          "prepareMs": 0.514,
+          "runs": 1214,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        }
+      ],
+      "blobs": [
+        "sha256_9860cf4d9df523bc28d20ac1778710600b23f212bd45a6b0412bfc18609f66ab",
+        "sha256_db78941d81a270f80f15ffc644e865daabc6aad876ce406accb07346f1eebd5d"
+      ],
+      "coldMs": {
+        "n": 3,
+        "min": 5277.259,
+        "median": 6567.677,
+        "p95": 6588.388,
+        "max": 6588.388
+      },
+      "warmMs": {
+        "n": 15,
+        "min": 321.365,
+        "median": 343.281,
+        "p95": 469.552,
+        "max": 469.552
+      }
+    },
+    {
+      "image": "node:22-alpine",
+      "cmd": "node -e \"console.log('node-vmm-bench-ok',process.arch)\"",
+      "network": "none",
+      "cold": [
+        {
+          "totalMs": 8744.959,
+          "prepareMs": 8127.813,
+          "runs": 1331,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 8291.897,
+          "prepareMs": 7640.909,
+          "runs": 1328,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 10506.487,
+          "prepareMs": 9707.039,
+          "runs": 1328,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        }
+      ],
+      "warm": [
+        {
+          "totalMs": 398.978,
+          "prepareMs": 0.726,
+          "runs": 1331,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 396.154,
+          "prepareMs": 0.668,
+          "runs": 1331,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 377.467,
+          "prepareMs": 0.436,
+          "runs": 1331,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 366.94,
+          "prepareMs": 0.704,
+          "runs": 1331,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 364.298,
+          "prepareMs": 0.592,
+          "runs": 1331,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 378.957,
+          "prepareMs": 0.833,
+          "runs": 1334,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 396.489,
+          "prepareMs": 0.464,
+          "runs": 1334,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 379.137,
+          "prepareMs": 0.476,
+          "runs": 1334,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 423.879,
+          "prepareMs": 0.782,
+          "runs": 1331,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 427.825,
+          "prepareMs": 0.521,
+          "runs": 1331,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 434.571,
+          "prepareMs": 1.604,
+          "runs": 1328,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 460.868,
+          "prepareMs": 2.329,
+          "runs": 1331,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 461.346,
+          "prepareMs": 1.013,
+          "runs": 1328,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 428.898,
+          "prepareMs": 0.794,
+          "runs": 1328,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        },
+        {
+          "totalMs": 436.953,
+          "prepareMs": 3.244,
+          "runs": 1331,
+          "guestStatus": 0,
+          "exitReason": "shutdown",
+          "panic": false
+        }
+      ],
+      "blobs": [
+        "sha256_13e0f9458c5982eb583c437aafb506abd0fe2391d99b14e6843bd2f95af17a64",
+        "sha256_54e3955290fbf79061b065dfcffab3684050664f72e16f4e928bad61affc1148",
+        "sha256_82defebbd51850281a381aa11722f2afb10d101950974d6db6ec91fa67e010b8",
+        "sha256_a41bd753a09b7ed72d1914aefb9f61000832301f2027d58baee9489242c1d0cb",
+        "sha256_ca0cd44826f1a451a51bdc346e9748f636418dd64d789627617c304607fcc62f"
+      ],
+      "coldMs": {
+        "n": 3,
+        "min": 8291.897,
+        "median": 8744.959,
+        "p95": 10506.487,
+        "max": 10506.487
+      },
+      "warmMs": {
+        "n": 15,
+        "min": 364.298,
+        "median": 398.978,
+        "p95": 461.346,
+        "max": 461.346
+      }
+    }
+  ],
+  "slirp": {
+    "image": "node:22-alpine",
+    "pausedForMs": 50,
+    "blockedWhilePaused": true,
+    "samples": [
+      {
+        "pauseMs": 0.698,
+        "resumeMs": 2.069,
+        "resumeToHttpMs": 6.721
+      },
+      {
+        "pauseMs": 0.476,
+        "resumeMs": 1.415,
+        "resumeToHttpMs": 15.072
+      },
+      {
+        "pauseMs": 1.872,
+        "resumeMs": 1.761,
+        "resumeToHttpMs": 14.677
+      },
+      {
+        "pauseMs": 1.831,
+        "resumeMs": 1.406,
+        "resumeToHttpMs": 19.423
+      },
+      {
+        "pauseMs": 1.516,
+        "resumeMs": 1.456,
+        "resumeToHttpMs": 4.183
+      },
+      {
+        "pauseMs": 1.48,
+        "resumeMs": 0.16,
+        "resumeToHttpMs": 32.424
+      },
+      {
+        "pauseMs": 1.526,
+        "resumeMs": 1.399,
+        "resumeToHttpMs": 12.657
+      },
+      {
+        "pauseMs": 1.443,
+        "resumeMs": 1.454,
+        "resumeToHttpMs": 15.721
+      },
+      {
+        "pauseMs": 0.507,
+        "resumeMs": 1.626,
+        "resumeToHttpMs": 4.791
+      },
+      {
+        "pauseMs": 0.487,
+        "resumeMs": 1.992,
+        "resumeToHttpMs": 5.319
+      },
+      {
+        "pauseMs": 1.998,
+        "resumeMs": 1.475,
+        "resumeToHttpMs": 8.051
+      },
+      {
+        "pauseMs": 0.621,
+        "resumeMs": 1.556,
+        "resumeToHttpMs": 19.418
+      },
+      {
+        "pauseMs": 1.683,
+        "resumeMs": 1.128,
+        "resumeToHttpMs": 3.928
+      },
+      {
+        "pauseMs": 1.504,
+        "resumeMs": 1.309,
+        "resumeToHttpMs": 14.46
+      },
+      {
+        "pauseMs": 1.448,
+        "resumeMs": 1.439,
+        "resumeToHttpMs": 13.756
+      },
+      {
+        "pauseMs": 1.57,
+        "resumeMs": 1.851,
+        "resumeToHttpMs": 13.443
+      },
+      {
+        "pauseMs": 1.581,
+        "resumeMs": 1.446,
+        "resumeToHttpMs": 12.832
+      },
+      {
+        "pauseMs": 0.124,
+        "resumeMs": 1.461,
+        "resumeToHttpMs": 13.345
+      },
+      {
+        "pauseMs": 1.42,
+        "resumeMs": 1.436,
+        "resumeToHttpMs": 13.151
+      },
+      {
+        "pauseMs": 1.793,
+        "resumeMs": 0.105,
+        "resumeToHttpMs": 3.628
+      }
+    ],
+    "pauseMs": {
+      "n": 20,
+      "min": 0.124,
+      "median": 1.492,
+      "p95": 1.872,
+      "max": 1.998
+    },
+    "resumeMs": {
+      "n": 20,
+      "min": 0.105,
+      "median": 1.45,
+      "p95": 1.992,
+      "max": 2.069
+    },
+    "resumeToHttpMs": {
+      "n": 20,
+      "min": 3.628,
+      "median": 13.248,
+      "p95": 19.423,
+      "max": 32.424
+    }
+  }
+}

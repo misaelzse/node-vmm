@@ -912,6 +912,18 @@ test("whpSmokeHlt is unavailable from non-Windows native builds", () => {
   assert.throws(() => whpSmokeHlt(), /whpSmokeHlt|native backend/);
 });
 
+test("HVF control wake validates its view and leaves command and state unchanged", {
+  skip: process.platform !== "darwin" || process.arch !== "arm64",
+}, () => {
+  const control = new Int32Array(new SharedArrayBuffer(16), 4, 3);
+  control.set([1, 2, 3]);
+  const wake = native.wakeHvfControl!;
+  wake(control);
+  assert.deepEqual([...control], [1, 2, 3]);
+  assert.throws(() => wake(new Int32Array(1)), /at least 2 entries/);
+  assert.throws(() => wake(new Uint8Array(16) as unknown as Int32Array), /must be an Int32Array/);
+});
+
 test("HVF FDT smoke reports QEMU virt-board probe nodes", () => {
   if (process.platform !== "darwin" || process.arch !== "arm64") {
     assert.throws(() => hvfFdtSmoke(), /hvfFdtSmoke|native backend/);

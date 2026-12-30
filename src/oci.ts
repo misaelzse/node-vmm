@@ -8,7 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { extract as extractTar, list as listTar, type ReadEntry } from "tar";
 
 import type { ImageConfig } from "./types.js";
-import { NodeVmmError, pathExists } from "./utils.js";
+import { NodeVmmError, pathExists, randomId } from "./utils.js";
 
 const ACCEPT_MANIFESTS = [
   "application/vnd.oci.image.index.v1+json",
@@ -175,7 +175,7 @@ class RegistryClient {
   async downloadBlob(
     descriptor: Descriptor,
     output: string,
-    progress?: BlobDownloadProgressCallback,
+    progress: BlobDownloadProgressCallback,
   ): Promise<void> {
     const maxBytes = ociByteLimit(OCI_MAX_BLOB_BYTES_ENV, DEFAULT_OCI_MAX_BLOB_BYTES);
     if (descriptor.size !== undefined && descriptor.size > maxBytes) {
@@ -190,15 +190,15 @@ class RegistryClient {
       throw new NodeVmmError(`OCI blob is too large: ${descriptor.digest} ${contentLength} bytes exceeds ${maxBytes}`);
     }
     const total = contentLength ?? descriptor.size;
-    const progressTransform = progress ? new BlobProgressTransform(total, progress) : undefined;
-    progress?.({ downloaded: 0, total, done: false });
+    const verifier = new BlobVerifier(maxBytes, descriptor.digest, total, progress);
+    progress({ downloaded: 0, total, done: false });
     await pipeline(
       Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]),
-      new ByteLimitTransform(maxBytes, `OCI blob ${descriptor.digest}`),
-      ...(progressTransform ? [progressTransform] : []),
+      verifier,
       createWriteStream(output),
     );
-    progress?.({ downloaded: progressTransform?.bytes ?? contentLength ?? descriptor.size ?? 0, total, done: true });
+    verifyDigest(descriptor.digest, verifier.hash.digest("hex"));
+    progress({ downloaded: verifier.bytes, total, done: true });
   }
 
   private async fetchAuthorized(apiPath: string, accept: string): Promise<Response> {
@@ -275,29 +275,18 @@ class RegistryClient {
   }
 }
 
-class ByteLimitTransform extends Transform {
-  private total = 0;
-
-  constructor(private readonly maxBytes: number, private readonly label: string) {
-    super();
-  }
-
-  override _transform(chunk: Buffer, encoding: BufferEncoding, callback: TransformCallback): void {
-    this.total += chunk.byteLength;
-    if (this.total > this.maxBytes) {
-      callback(new NodeVmmError(`${this.label} is too large: exceeds ${this.maxBytes} bytes`));
-      return;
-    }
-    callback(null, chunk);
-  }
-}
-
-class BlobProgressTransform extends Transform {
+class BlobVerifier extends Transform {
+  readonly hash = createHash("sha256");
   private downloaded = 0;
   private lastReportBytes = 0;
   private lastReportMs = Date.now();
 
-  constructor(private readonly total: number | undefined, private readonly progress: BlobDownloadProgressCallback) {
+  constructor(
+    private readonly maxBytes: number,
+    private readonly digest: string,
+    private readonly total: number | undefined,
+    private readonly progress: BlobDownloadProgressCallback,
+  ) {
     super();
   }
 
@@ -307,6 +296,11 @@ class BlobProgressTransform extends Transform {
 
   override _transform(chunk: Buffer, encoding: BufferEncoding, callback: TransformCallback): void {
     this.downloaded += chunk.byteLength;
+    if (this.downloaded > this.maxBytes) {
+      callback(new NodeVmmError(`OCI blob ${this.digest} is too large: exceeds ${this.maxBytes} bytes`));
+      return;
+    }
+    this.hash.update(chunk);
     const now = Date.now();
     if (
       now - this.lastReportMs >= 1000 ||
@@ -394,9 +388,8 @@ async function sha256File(file: string): Promise<string> {
   return hash.digest("hex");
 }
 
-async function verifyDigestFile(file: string, digest: string): Promise<void> {
+function verifyDigest(digest: string, actual: string): void {
   const expected = sha256FromDigest(digest);
-  const actual = await sha256File(file);
   if (actual !== expected) {
     throw new NodeVmmError(`OCI blob digest mismatch for ${digest}: got sha256:${actual}`);
   }
@@ -448,15 +441,15 @@ function createBlobProgressReporter(descriptor: Descriptor): BlobDownloadProgres
 }
 
 async function downloadBlobCached(client: RegistryClient, cacheDir: string, descriptor: Descriptor): Promise<string> {
+  sha256FromDigest(descriptor.digest);
   const output = await cachedBlobPath(cacheDir, descriptor.digest);
   if (await pathExists(output)) {
-    await verifyDigestFile(output, descriptor.digest);
+    verifyDigest(descriptor.digest, await sha256File(output));
     return output;
   }
-  const tmp = `${output}.tmp-${process.pid}`;
+  const tmp = `${output}.tmp-${process.pid}-${randomId("blob")}`;
   try {
     await client.downloadBlob(descriptor, tmp, createBlobProgressReporter(descriptor));
-    await verifyDigestFile(tmp, descriptor.digest);
     await rename(tmp, output);
   } catch (error) {
     await rm(tmp, { force: true });
@@ -488,21 +481,38 @@ export async function pullOciImage(options: {
     throw new NodeVmmError(`unsupported image manifest for ${ref.canonical}`);
   }
 
-  const configPath = await downloadBlobCached(client, options.cacheDir, manifest.config);
-  const config = imageConfigFromBlob(JSON.parse(await readFile(configPath, "utf8")) as ConfigBlob);
-  const layers: Array<Descriptor & { path: string }> = [];
-  for (let index = 0; index < manifest.layers.length; index += 1) {
-    const layer = manifest.layers[index];
+  for (const layer of manifest.layers) {
     if (layer.mediaType.includes("zstd")) {
       throw new NodeVmmError(`zstd-compressed OCI layer is not supported yet: ${layer.digest}`);
     }
-    process.stdout.write(`[oci]   layer ${index + 1}/${manifest.layers.length} ${layer.digest.slice(0, 19)}\n`);
-    layers.push({
-      ...layer,
-      path: await downloadBlobCached(client, options.cacheDir, layer),
-    });
   }
 
+  // Blobs are independent. Bound concurrent transfers, deduplicate repeated
+  // layers, then return them in manifest order for whiteout processing.
+  const blobs = [...new Map([manifest.config, ...manifest.layers].map((blob) => [blob.digest, blob])).values()];
+  const paths = new Map<string, string>();
+  let next = 0;
+  async function downloadNext(): Promise<void> {
+    while (next < blobs.length) {
+      const blob = blobs[next++];
+      try {
+        options.signal?.throwIfAborted();
+        paths.set(blob.digest, await downloadBlobCached(client, options.cacheDir, blob));
+      } catch (error) {
+        // Stop scheduling work. Drain in-flight writes before the caller
+        // can remove its temporary cache.
+        next = blobs.length;
+        throw error;
+      }
+    }
+  }
+  const workers = Array.from({ length: Math.min(3, blobs.length) }, downloadNext);
+  for (const result of await Promise.allSettled(workers)) {
+    if (result.status === "rejected") throw result.reason;
+  }
+  const configPath = paths.get(manifest.config.digest)!;
+  const config = imageConfigFromBlob(JSON.parse(await readFile(configPath, "utf8")) as ConfigBlob);
+  const layers = manifest.layers.map((layer) => ({ ...layer, path: paths.get(layer.digest)! }));
   return { ref, config, layers };
 }
 
@@ -545,25 +555,30 @@ async function safeRealDir(root: string, rel: string): Promise<string> {
   return targetReal;
 }
 
-async function applyWhiteouts(layerPath: string, root: string): Promise<void> {
-  const entries: string[] = [];
+type LinkFixup = { rel: string; linkpath: string };
+
+async function applyWhiteouts(layerPath: string, root: string, sync: boolean): Promise<LinkFixup[]> {
+  // Whiteouts must run before extraction. Collect absolute link targets
+  // during that same pass, without retaining every filename in the layer.
+  const whiteouts: string[] = [];
+  const fixups: LinkFixup[] = [];
   await listTar({
+    sync,
     file: layerPath,
     strict: true,
     preservePaths: false,
     onReadEntry: (entry) => {
-      entries.push(entry.path);
+      const rel = cleanLayerEntry(entry.path);
+      if (!rel) return;
+      if (path.posix.basename(rel).startsWith(".wh.")) {
+        whiteouts.push(rel);
+      } else if (entry.type === "SymbolicLink" && entry.linkpath?.startsWith("/")) {
+        fixups.push({ rel, linkpath: normalizeAbsoluteContainerPath(entry.linkpath) });
+      }
     },
   });
-  for (const entry of entries) {
-    const rel = cleanLayerEntry(entry);
-    if (!rel) {
-      continue;
-    }
+  for (const rel of whiteouts) {
     const base = path.posix.basename(rel);
-    if (!base.startsWith(".wh.")) {
-      continue;
-    }
     const parentRel = path.posix.dirname(rel);
     const parent = await safeRealDir(root, parentRel === "." ? "" : parentRel);
     if (base === ".wh..wh..opq") {
@@ -578,8 +593,11 @@ async function applyWhiteouts(layerPath: string, root: string): Promise<void> {
       }
       continue;
     }
-    await rm(path.join(parent, base.slice(".wh.".length)), { recursive: true, force: true });
+    const name = base.slice(".wh.".length);
+    if (!name || name === "." || name === "..") throw new NodeVmmError(`invalid OCI whiteout: ${rel}`);
+    await rm(path.join(parent, name), { recursive: true, force: true });
   }
+  return fixups;
 }
 
 function filterLayerEntry(entryPath: string, rawEntry: unknown, extracted: { total: number; max: number }): boolean {
@@ -611,23 +629,7 @@ function filterLayerEntry(entryPath: string, rawEntry: unknown, extracted: { tot
   return true;
 }
 
-async function repairAbsoluteSymlinks(layerPath: string, root: string): Promise<void> {
-  const fixups: Array<{ rel: string; linkpath: string }> = [];
-  await listTar({
-    file: layerPath,
-    strict: false,
-    preservePaths: false,
-    onReadEntry: (entry) => {
-      if (entry.type !== "SymbolicLink" || !entry.linkpath?.startsWith("/")) {
-        return;
-      }
-      const rel = cleanLayerEntry(entry.path);
-      if (rel) {
-        fixups.push({ rel, linkpath: normalizeAbsoluteContainerPath(entry.linkpath) });
-      }
-    },
-  });
-
+async function repairAbsoluteSymlinks(fixups: LinkFixup[], root: string): Promise<void> {
   for (const fixup of fixups) {
     const target = resolveInside(root, fixup.rel);
     const info = await lstat(target).catch(() => undefined);
@@ -645,14 +647,15 @@ async function repairAbsoluteSymlinks(layerPath: string, root: string): Promise<
   }
 }
 
-export async function extractOciImageToDir(image: PulledOciImage, root: string): Promise<void> {
+export async function extractOciImageToDir(image: PulledOciImage, root: string, { sync = false } = {}): Promise<void> {
   process.stdout.write(`[oci] extracting ${image.layers.length} layers to ${root}\n`);
   const extracted = { total: 0, max: ociByteLimit(OCI_MAX_EXTRACT_BYTES_ENV, DEFAULT_OCI_MAX_EXTRACT_BYTES) };
   for (let index = 0; index < image.layers.length; index += 1) {
     const layer = image.layers[index];
     process.stdout.write(`[oci]   extracting ${index + 1}/${image.layers.length}\n`);
-    await applyWhiteouts(layer.path, root);
+    const fixups = await applyWhiteouts(layer.path, root, sync);
     await extractTar({
+      sync,
       file: layer.path,
       cwd: root,
       strict: false,
@@ -661,9 +664,8 @@ export async function extractOciImageToDir(image: PulledOciImage, root: string):
       noMtime: true,
       unlink: false,
       chmod: true,
-      processUmask: 0,
       filter: (entryPath, entry) => filterLayerEntry(entryPath, entry, extracted),
     });
-    await repairAbsoluteSymlinks(layer.path, root);
+    await repairAbsoluteSymlinks(fixups, root);
   }
 }

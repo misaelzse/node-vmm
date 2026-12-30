@@ -464,6 +464,7 @@ export interface NativeWhpBackend extends NativeVmRunner {
 
 export interface NativeHvfBackend {
   probeHvf(): HvfProbeResult;
+  wakeHvfControl?(control: Int32Array): void;
   hvfFdtSmoke(): HvfFdtSmokeResult;
   hvfPl011Smoke(): HvfPl011SmokeResult;
   hvfDeviceSmoke(): HvfDeviceSmokeResult;
@@ -541,6 +542,8 @@ export const native: NativeBackend = {
   probeKvm: () => requireNativeMethod("probeKvm")(),
   probeWhp: () => requireNativeMethod("probeWhp")(),
   probeHvf: () => requireNativeMethod("probeHvf")(),
+  // Older HVF prebuilds still poll the control word.
+  wakeHvfControl: (control) => loadNative().wakeHvfControl?.(control),
   hvfFdtSmoke: () => requireNativeMethod("hvfFdtSmoke")(),
   hvfPl011Smoke: () => requireNativeMethod("hvfPl011Smoke")(),
   hvfDeviceSmoke: () => requireNativeMethod("hvfDeviceSmoke")(),

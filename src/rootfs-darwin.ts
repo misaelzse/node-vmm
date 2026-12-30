@@ -1,7 +1,8 @@
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { extractOciImageToDir, pullOciImage } from "./oci.js";
+import { pullOciImage } from "./oci.js";
 import { runCommand } from "./process.js";
 import type { ImageConfig, RootfsBuildOptions, StringMap } from "./types.js";
 import {
@@ -58,10 +59,14 @@ export async function buildRootfsDarwin(options: RootfsBuildOptions, deps: Darwi
   if (!options.image && !options.dockerfile) {
     throw new NodeVmmError("build requires --image or --dockerfile");
   }
+  const diskBytes = options.diskMiB * 1024 * 1024;
+  if (!Number.isInteger(options.diskMiB) || options.diskMiB <= 0 || !Number.isSafeInteger(diskBytes)) {
+    throw new NodeVmmError("diskMiB must be a positive integer within the supported file size range");
+  }
 
   const mkfsExt4 = await findDarwinMkfsExt4();
   const contentDir = path.join(options.tempDir, "rootfs-content");
-  await mkdir(contentDir, { recursive: true });
+  await mkdir(contentDir, { recursive: true, mode: 0o700 });
 
   options.signal?.throwIfAborted();
   let imageConfig: ImageConfig;
@@ -77,7 +82,12 @@ export async function buildRootfsDarwin(options: RootfsBuildOptions, deps: Darwi
       signal: options.signal,
     });
     imageConfig = pulled.config || deps.emptyImageConfig;
-    await extractOciImageToDir(pulled, contentDir);
+    // Keep the SDK's process umask and event loop independent of extraction.
+    const worker = fileURLToPath(new URL("./oci-extract-worker.js", import.meta.url));
+    await runCommand(process.execPath, [worker, contentDir], {
+      input: JSON.stringify(pulled),
+      signal: options.signal,
+    });
   }
   await deps.ensureGuestCaCertificates(contentDir);
 
@@ -99,6 +109,11 @@ export async function buildRootfsDarwin(options: RootfsBuildOptions, deps: Darwi
   await chmod(initPath, 0o755);
 
   options.signal?.throwIfAborted();
-  await runCommand("/usr/bin/truncate", ["-s", `${options.diskMiB}m`, options.output], { signal: options.signal });
+  const disk = await open(options.output, "w", 0o600);
+  try {
+    await disk.truncate(diskBytes);
+  } finally {
+    await disk.close();
+  }
   await runCommand(mkfsExt4, ["-F", "-L", "rootfs", "-d", contentDir, options.output], { signal: options.signal });
 }
