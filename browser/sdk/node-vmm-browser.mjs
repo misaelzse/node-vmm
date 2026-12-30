@@ -426,6 +426,8 @@ export class BrowserVm {
     this.display = config.display || "serial"; // "serial" | "vga"
     this.bootMedium = config.bootMedium || "linux-ext4"; // "linux-ext4" | "linux-cdrom" | "floppy" | "cdrom"
     this.customCmdline = config.customCmdline || null;
+    this.networkRelay = config.networkRelay !== undefined ? config.networkRelay : "wisps://wisp.mercurywork.shop/";
+    this.vmIp = config.vmIp || "192.168.86.100";
     this.source = config.source; // "prebuilt" | "saved-disk" | "local-ext4" | "local-iso"
     this.memMiB = config.memMiB || 256;
     this.diskSizeBytes = config.diskSizeBytes || 0;
@@ -596,6 +598,8 @@ export class BrowserVm {
       hasSnapshot: Boolean(this.snapshotBuffer),
       snapshotBytes: this.snapshotBuffer ? this.snapshotBuffer.byteLength : 0,
       has9p: this.bootMedium === "linux-ext4" && Boolean(this.emulator?.fs9p),
+      networkRelay: this.networkRelay || null,
+      vmIp: this.networkRelay ? this.vmIp : null,
       canExportDisk: this.bootMedium === "linux-ext4",
       logs: this.logs.slice(-50),
     };
@@ -611,7 +615,7 @@ export class BrowserVm {
       `printf '\\033]0;node-vmm-ready\\007'`,
       `[ -x /bin/bash ]&&exec /bin/bash -i;exec /bin/sh -i`,
     ].join(";");
-    return [
+    const args = [
       "console=ttyS0,115200",
       "noapic",
       "acpi=off",
@@ -621,10 +625,20 @@ export class BrowserVm {
       "quiet",
       "loglevel=3",
       "node_vmm.interactive=1",
+      `node_vmm.epoch=${Math.floor(Date.now() / 1000)}`,
       `node_vmm.tty_cols=${this.cols}`,
       `node_vmm.tty_rows=${this.rows}`,
       `node_vmm.cmd_b64=${toBase64Utf8(shellCmd)}`,
-    ].join(" ");
+    ];
+    if (this.networkRelay) {
+      args.push(
+        "node_vmm.iface=eth0",
+        `node_vmm.ip=${this.vmIp}/24`,
+        "node_vmm.gw=192.168.86.1",
+        "node_vmm.dns=192.168.86.1",
+      );
+    }
+    return args.join(" ");
   }
 
   start() {
@@ -647,7 +661,7 @@ export class BrowserVm {
 
     this.pushLog(`Arrancando ${this.name} en WebAssembly: ${originLabel}`);
     this.pushTerminalText(
-      `\x1b[1;35m[node-vmm · Browser WASM]\x1b[0m Arrancando \x1b[1m${this.name}\x1b[0m (${this.memMiB} MiB RAM · 0 instalación · 0 servidor)\r\n` +
+      `\x1b[1m[node-vmm · Browser WASM]\x1b[0m Arrancando \x1b[1m${this.name}\x1b[0m (${this.memMiB} MiB RAM · 0 instalación · 0 servidor)\r\n` +
         `\x1b[90m  Origen: ${originLabel}\x1b[0m\r\n` +
         `\x1b[90m  Kernel: Linux 6.6 x86 + ext4 + VirtIO-9p (/mnt/host)\x1b[0m\r\n`,
     );
@@ -667,6 +681,16 @@ export class BrowserVm {
 
     if (this.screenContainer) {
       opts.screen_container = this.screenContainer;
+    }
+
+    if (this.networkRelay) {
+      opts.net_device = {
+        type: this.bootMedium === "linux-ext4" ? "virtio" : "ne2k",
+        relay_url: this.networkRelay,
+        router_ip: "192.168.86.1",
+        vm_ip: this.vmIp,
+        dns_method: this.networkRelay === "fetch" ? "static" : "doh",
+      };
     }
 
     if (this.bootMedium === "floppy") {
@@ -1302,6 +1326,8 @@ export async function createBrowserVm(options = {}) {
     display,
     bootMedium,
     customCmdline,
+    networkRelay: options.networkRelay !== undefined ? options.networkRelay : "wisps://wisp.mercurywork.shop/",
+    vmIp: options.vmIp || `192.168.86.${100 + (vmSeq % 120)}`,
     source,
     memMiB,
     diskSizeBytes,

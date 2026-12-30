@@ -17,21 +17,23 @@
         <div class="brand">
           <div class="brand-mark">VM</div>
           <div class="brand-text">
-            <div class="brand-row">
-              <h1>node-vmm</h1>
-              <span class="badge-zero">0 instalación</span>
-            </div>
-            <p id="env-meta" class="muted">Linux 6.6 · WebAssembly (v86)</p>
+            <h1>node-vmm</h1>
+            <p id="env-meta" class="muted">Linux 6.6 · WebAssembly</p>
           </div>
-          <a
-            class="brand-github"
-            href="https://github.com/misaelzse/node-vmm"
-            target="_blank"
-            rel="noreferrer"
-            title="Ver repositorio en GitHub"
-          >
-            GitHub ↗
-          </a>
+          <div class="brand-controls">
+            <button id="btn-theme-toggle" type="button" class="theme-toggle" title="Cambiar tema Claro / Oscuro">
+              ☀
+            </button>
+            <a
+              class="brand-github"
+              href="https://github.com/misaelzse/node-vmm"
+              target="_blank"
+              rel="noreferrer"
+              title="Ver repositorio en GitHub"
+            >
+              GitHub ↗
+            </a>
+          </div>
         </div>
 
         <section class="card launch-card">
@@ -74,6 +76,17 @@
                 </select>
               </label>
             </div>
+
+            <label class="field">
+              <span>Red / Internet (sin servidor local)</span>
+              <select id="vm-net">
+                <option value="wisps://wisp.mercurywork.shop/" selected>Internet TCP (Wisp · mercurywork.shop)</option>
+                <option value="wisps://anura.pro/">Internet TCP (Wisp · anura.pro)</option>
+                <option value="fetch">HTTP Fetch del navegador (sin relay)</option>
+                <option value="inbrowser">LAN entre VMs del navegador</option>
+                <option value="">Sin red (100% offline)</option>
+              </select>
+            </label>
 
             <div id="progress-box" class="progress-box hidden">
               <div class="progress-meta">
@@ -131,6 +144,9 @@
           <div class="toolbar-actions">
             <button id="btn-files" class="btn btn-ghost" title="Carpeta compartida bidireccional /mnt/host (VirtIO-9p)">
               Archivos /mnt/host
+            </button>
+            <button id="btn-preview" class="btn btn-ghost" title="Editor de código y vista previa HTML en vivo desde /mnt/host (sin servidor)">
+              Código &amp; Preview
             </button>
             <button id="btn-sdk" class="btn btn-ghost" title="Probar SDK JS embebible en vivo">
               &lt;/&gt; SDK
@@ -195,6 +211,9 @@
             <div id="distro-grid" class="distro-grid"></div>
 
             <div class="empty-secondary">
+              <button id="hero-multi-btn" type="button" class="btn btn-primary">
+                Lanzar 3 Linux en paralelo (Alpine + Python + Debian)
+              </button>
               <button id="hero-local-btn" type="button" class="btn btn-ghost">
                 Montar .ext4 / .img / .iso local (sin subir)
               </button>
@@ -245,6 +264,32 @@
                 <input id="upload-9p-input" type="file" multiple class="hidden" />
               </div>
               <div id="files-list" class="files-list"></div>
+            </div>
+          </div>
+
+          <div id="preview-drawer" class="drawer side-drawer preview-drawer hidden">
+            <div class="drawer-header">
+              <span>Código &amp; Vista Previa Web (<code>/mnt/host</code>)</span>
+              <button id="btn-close-preview" class="btn btn-xs btn-ghost">Cerrar</button>
+            </div>
+            <div class="drawer-body">
+              <p class="drawer-hint">
+                Editá o generá una página web en <code>/mnt/host/index.html</code> desde Linux (Python, Bash o directo
+                acá) y previsualizala en vivo sin ningún servidor.
+              </p>
+              <div class="preview-controls">
+                <button id="btn-preview-save" type="button" class="btn btn-primary btn-sm">
+                  Guardar en /mnt/host/index.html &amp; Ver
+                </button>
+                <button id="btn-preview-load" type="button" class="btn btn-ghost btn-sm">
+                  Recargar desde Linux
+                </button>
+                <button id="btn-preview-gen-py" type="button" class="btn btn-ghost btn-sm">
+                  Generar con Linux (uname)
+                </button>
+              </div>
+              <textarea id="preview-code" class="code-editor-area" spellcheck="false"></textarea>
+              <iframe id="preview-frame" class="preview-frame" sandbox="allow-scripts"></iframe>
             </div>
           </div>
 

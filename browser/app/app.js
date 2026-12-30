@@ -23,6 +23,7 @@ const state = {
 
 const el = {
   envMeta: document.getElementById("env-meta"),
+  btnThemeToggle: document.getElementById("btn-theme-toggle"),
   launchForm: document.getElementById("launch-form"),
   sourceSelect: document.getElementById("source-select"),
   dropzoneWrap: document.getElementById("dropzone-wrap"),
@@ -31,6 +32,7 @@ const el = {
   localFileLabel: document.getElementById("local-file-label"),
   vmName: document.getElementById("vm-name"),
   vmMem: document.getElementById("vm-mem"),
+  vmNet: document.getElementById("vm-net"),
   progressBox: document.getElementById("progress-box"),
   progressLabel: document.getElementById("progress-label"),
   progressPct: document.getElementById("progress-pct"),
@@ -51,6 +53,7 @@ const el = {
   activeVmState: document.getElementById("active-vm-state"),
   activeVmMeta: document.getElementById("active-vm-meta"),
   btnFiles: document.getElementById("btn-files"),
+  btnPreview: document.getElementById("btn-preview"),
   btnSdk: document.getElementById("btn-sdk"),
   btnSnapSave: document.getElementById("btn-snap-save"),
   btnSnapRestore: document.getElementById("btn-snap-restore"),
@@ -72,6 +75,7 @@ const el = {
   // Empty hero
   emptyState: document.getElementById("empty-state"),
   distroGrid: document.getElementById("distro-grid"),
+  heroMultiBtn: document.getElementById("hero-multi-btn"),
   heroLocalBtn: document.getElementById("hero-local-btn"),
   heroSdkBtn: document.getElementById("hero-sdk-btn"),
   // Terminal + desktop + drawers
@@ -89,6 +93,13 @@ const el = {
   btnUpload9p: document.getElementById("btn-upload-9p"),
   btnCreateSample9p: document.getElementById("btn-create-sample-9p"),
   upload9pInput: document.getElementById("upload-9p-input"),
+  previewDrawer: document.getElementById("preview-drawer"),
+  btnClosePreview: document.getElementById("btn-close-preview"),
+  btnPreviewSave: document.getElementById("btn-preview-save"),
+  btnPreviewLoad: document.getElementById("btn-preview-load"),
+  btnPreviewGenPy: document.getElementById("btn-preview-gen-py"),
+  previewCode: document.getElementById("preview-code"),
+  previewFrame: document.getElementById("preview-frame"),
   logsDrawer: document.getElementById("logs-drawer"),
   logsContent: document.getElementById("logs-content"),
   btnCloseLogs: document.getElementById("btn-close-logs"),
@@ -108,15 +119,19 @@ const el = {
 
 const QUICK_SNIPPETS = {
   alpine: [
-    { label: "Info Linux", cmd: "uname -a && cat /etc/os-release && df -h /\n" },
+    { label: "Probar Internet", cmd: "wget -qO- http://example.com | head -n 12\n" },
+    { label: "apk update", cmd: "apk update\n" },
+    { label: "Info Linux", cmd: "uname -a && ip a show eth0 && df -h /\n" },
     { label: "Probar /mnt/host", cmd: "echo 'Escrito desde Alpine WASM!' > /mnt/host/desde-linux.txt && ls -lh /mnt/host\n" },
-    { label: "CPU / Memoria", cmd: "cat /proc/cpuinfo | head -n 10 && free -m\n" },
-    { label: "Ver montajes", cmd: "mount | grep -E 'ext4|9p'\n" },
   ],
   python: [
     {
       label: "Python 3.12 demo",
       cmd: `python3 -c "import sys, platform, math; print('Python', sys.version.split()[0], platform.machine(), 'pi =', round(math.pi, 6))"\n`,
+    },
+    {
+      label: "Fetch Internet (Python)",
+      cmd: `python3 -c "import urllib.request; print(urllib.request.urlopen('http://example.com', timeout=10).read().decode()[:320])"\n`,
     },
     {
       label: "SQLite en RAM",
@@ -126,13 +141,12 @@ const QUICK_SNIPPETS = {
       label: "Exportar JSON a /mnt/host",
       cmd: `python3 -c "import json, os; open('/mnt/host/report.json','w').write(json.dumps({'kernel':os.uname().release,'ok':True},indent=2))" && cat /mnt/host/report.json\n`,
     },
-    { label: "Info Linux", cmd: "uname -a && python3 --version && df -h /\n" },
   ],
   debian: [
     { label: "Info Debian", cmd: "uname -a && cat /etc/os-release && df -h /\n" },
+    { label: "apt update", cmd: "apt-get update\n" },
     { label: "Perl + Bash", cmd: `perl -e 'printf "Perl %s corriendo en %s!\\n", $^V, $^O' && bash --version | head -n 1\n` },
     { label: "Probar /mnt/host", cmd: "echo 'Hola desde Debian 12 WASM!' > /mnt/host/debian.txt && ls -lh /mnt/host\n" },
-    { label: "Ver montajes", cmd: "mount | grep -E 'ext4|9p'\n" },
   ],
 };
 
@@ -182,37 +196,99 @@ function getActiveVm() {
   return state.activeVmId ? state.vms.get(state.activeVmId) || null : null;
 }
 
+const TERM_THEMES = {
+  dark: {
+    background: "#09090b",
+    foreground: "#f4f4f5",
+    cursor: "#fafafa",
+    selectionBackground: "rgba(255, 255, 255, 0.22)",
+    black: "#18181b",
+    red: "#f87171",
+    green: "#4ade80",
+    yellow: "#facc15",
+    blue: "#60a5fa",
+    magenta: "#e4e4e7",
+    cyan: "#22d3ee",
+    white: "#f4f4f5",
+    brightBlack: "#71717a",
+    brightRed: "#fca5a5",
+    brightGreen: "#86efac",
+    brightYellow: "#fde047",
+    brightBlue: "#93c5fd",
+    brightMagenta: "#fafafa",
+    brightCyan: "#67e8f9",
+    brightWhite: "#ffffff",
+  },
+  light: {
+    background: "#ffffff",
+    foreground: "#18181b",
+    cursor: "#09090b",
+    selectionBackground: "rgba(24, 24, 27, 0.16)",
+    black: "#18181b",
+    red: "#dc2626",
+    green: "#16a34a",
+    yellow: "#ca8a04",
+    blue: "#2563eb",
+    magenta: "#52525b",
+    cyan: "#0891b2",
+    white: "#f4f4f5",
+    brightBlack: "#71717a",
+    brightRed: "#ef4444",
+    brightGreen: "#22c55e",
+    brightYellow: "#eab308",
+    brightBlue: "#3b82f6",
+    brightMagenta: "#3f3f46",
+    brightCyan: "#06b6d4",
+    brightWhite: "#09090b",
+  },
+};
+
+function applyTheme(theme) {
+  const mode = theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = mode;
+  try {
+    localStorage.setItem("node-vmm-theme", mode);
+  } catch {}
+  if (el.btnThemeToggle) {
+    el.btnThemeToggle.textContent = mode === "light" ? "☾" : "☀";
+    el.btnThemeToggle.title = mode === "light" ? "Cambiar a tema Oscuro" : "Cambiar a tema Claro";
+  }
+  if (state.term) {
+    state.term.options.theme = TERM_THEMES[mode];
+  }
+}
+
+const DEFAULT_PREVIEW_HTML = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 24px; background: #fafafa; color: #18181b; }
+    .card { background: #fff; border: 1px solid #e4e4e7; border-radius: 10px; padding: 18px; }
+    code { background: #f4f4f5; padding: 2px 6px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Hola desde Linux en el navegador</h2>
+    <p>Este archivo vive en <code>/mnt/host/index.html</code> dentro de tu VM Linux.</p>
+    <p id="t"></p>
+  </div>
+  <script>document.getElementById('t').textContent = 'Renderizado local: ' + new Date().toLocaleTimeString();</script>
+</body>
+</html>`;
+
 function initTerminal() {
   if (state.term) return;
+  const currentTheme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
   const term = new window.Terminal({
     cursorBlink: true,
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
     fontSize: 13,
-    lineHeight: 1.25,
+    lineHeight: 1.28,
     scrollback: 5000,
     convertEol: false,
-    theme: {
-      background: "#080b11",
-      foreground: "#e6edf7",
-      cursor: "#a78bfa",
-      selectionBackground: "rgba(139, 92, 246, 0.35)",
-      black: "#111827",
-      red: "#f87171",
-      green: "#4ade80",
-      yellow: "#fbbf24",
-      blue: "#60a5fa",
-      magenta: "#c084fc",
-      cyan: "#22d3ee",
-      white: "#e5e7eb",
-      brightBlack: "#6b7280",
-      brightRed: "#fca5a5",
-      brightGreen: "#86efac",
-      brightYellow: "#fde047",
-      brightBlue: "#93c5fd",
-      brightMagenta: "#d8b4fe",
-      brightCyan: "#67e8f9",
-      brightWhite: "#ffffff",
-    },
+    theme: TERM_THEMES[currentTheme],
   });
 
   const fitAddon = new window.FitAddon.FitAddon();
@@ -362,6 +438,7 @@ function renderActiveVm() {
 
   const meta = [s.image, `${s.memMiB} MiB RAM · ${s.diskMiB} MiB${isGui ? " (VGA GUI)" : " ext4"}`];
   if (s.cachedDisk) meta.push("caché offline");
+  if (s.vmIp) meta.push(`IP ${s.vmIp}`);
   if (s.bootMs) meta.push(`boot ${(s.bootMs / 1000).toFixed(1)}s`);
   if (s.has9p) meta.push("9p /mnt/host");
   if (s.hasSnapshot) meta.push(`snapshot ${(s.snapshotBytes / 1024 / 1024).toFixed(0)} MiB`);
@@ -373,6 +450,8 @@ function renderActiveVm() {
 
   el.btnFiles.classList.toggle("hidden", isGui);
   el.btnFiles.disabled = !s.has9p;
+  el.btnPreview.classList.toggle("hidden", isGui);
+  el.btnPreview.disabled = !s.has9p;
   el.btnSdk.classList.toggle("hidden", isGui);
   el.btnDiskSave.classList.toggle("hidden", !s.canExportDisk);
   el.btnDiskExport.classList.toggle("hidden", !s.canExportDisk);
@@ -529,6 +608,7 @@ async function launchVm(opts) {
     const guiContainer = willBeGui ? makeGuiScreenElement() : null;
 
     const vm = await createBrowserVm({
+      networkRelay: el.vmNet ? el.vmNet.value : "wisps://wisp.mercurywork.shop/",
       ...opts,
       cols: geom.cols,
       rows: geom.rows,
@@ -792,6 +872,19 @@ function setLocalFile(file) {
 }
 
 async function bootstrap() {
+  const savedTheme = (() => {
+    try {
+      return localStorage.getItem("node-vmm-theme") || "dark";
+    } catch {
+      return "dark";
+    }
+  })();
+  applyTheme(savedTheme);
+  el.btnThemeToggle.onclick = () => {
+    const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+    applyTheme(next);
+  };
+
   // Register offline service worker (best effort)
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").catch(() => undefined);
@@ -818,6 +911,19 @@ async function bootstrap() {
     el.sourceSelect.value = "__local__";
     applySourceUi();
     el.localFileInput.click();
+  };
+
+  el.heroMultiBtn.onclick = async () => {
+    el.heroMultiBtn.disabled = true;
+    showToast("Lanzando 3 instancias Linux en paralelo (Alpine + Python + Debian)...");
+    try {
+      await launchVm({ image: "alpine", name: "linux-1-alpine", memMiB: 192 });
+      await launchVm({ image: "python", name: "linux-2-python", memMiB: 256 });
+      await launchVm({ image: "debian", name: "linux-3-debian", memMiB: 320 });
+      showToast("3 Linux independientes activos en la barra lateral");
+    } finally {
+      el.heroMultiBtn.disabled = false;
+    }
   };
 
   let dragDepth = 0;
@@ -869,6 +975,8 @@ async function bootstrap() {
   // Toolbar controls
   el.btnFiles.onclick = () => {
     const willOpen = el.filesDrawer.classList.contains("hidden");
+    el.previewDrawer.classList.add("hidden");
+    el.btnPreview.classList.remove("active-toggle");
     el.filesDrawer.classList.toggle("hidden", !willOpen);
     el.btnFiles.classList.toggle("active-toggle", willOpen);
     if (willOpen) renderSharedFiles();
@@ -876,6 +984,61 @@ async function bootstrap() {
   el.btnCloseFiles.onclick = () => {
     el.filesDrawer.classList.add("hidden");
     el.btnFiles.classList.remove("active-toggle");
+  };
+
+  const loadPreviewFromVm = async () => {
+    const vm = getActiveVm();
+    if (!vm || !vm.getStats().has9p) return;
+    try {
+      const html = await vm.readTextFile("/index.html");
+      el.previewCode.value = html;
+      el.previewFrame.srcdoc = html;
+    } catch {
+      if (!el.previewCode.value.trim()) {
+        el.previewCode.value = DEFAULT_PREVIEW_HTML;
+      }
+      el.previewFrame.srcdoc = el.previewCode.value;
+    }
+  };
+
+  el.btnPreview.onclick = async () => {
+    const willOpen = el.previewDrawer.classList.contains("hidden");
+    el.filesDrawer.classList.add("hidden");
+    el.btnFiles.classList.remove("active-toggle");
+    el.previewDrawer.classList.toggle("hidden", !willOpen);
+    el.btnPreview.classList.toggle("active-toggle", willOpen);
+    if (willOpen) await loadPreviewFromVm();
+  };
+  el.btnClosePreview.onclick = () => {
+    el.previewDrawer.classList.add("hidden");
+    el.btnPreview.classList.remove("active-toggle");
+  };
+  el.btnPreviewSave.onclick = async () => {
+    const vm = getActiveVm();
+    if (!vm) return;
+    const html = el.previewCode.value;
+    await vm.writeFile("/index.html", html);
+    el.previewFrame.srcdoc = html;
+    showToast("Guardado en /mnt/host/index.html y renderizado");
+  };
+  el.btnPreviewLoad.onclick = async () => {
+    await loadPreviewFromVm();
+    showToast("Vista previa actualizada desde /mnt/host/index.html");
+  };
+  el.btnPreviewGenPy.onclick = async () => {
+    const vm = getActiveVm();
+    if (!vm) return;
+    el.btnPreviewGenPy.disabled = true;
+    try {
+      const cmd = `U=$(uname -sr); H=$(hostname); D=$(date); printf '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:14px/1.5 system-ui,sans-serif;padding:18px;background:#fafafa;color:#18181b;margin:0}.box{background:#fff;border:1px solid #e4e4e7;border-radius:10px;padding:16px}h2{margin:0 0 8px;font-size:16px}pre{background:#f4f4f5;padding:10px;border-radius:6px;overflow:auto;font-size:12px}</style></head><body><div class="box"><h2>Generado en vivo desde Linux (%s)</h2><pre>%s</pre><p style="color:#71717a;margin:8px 0 0">Guest: %s</p></div></body></html>' "$H" "$U" "$D" > /mnt/host/index.html`;
+      await vm.exec(cmd, { timeoutMs: 20000 });
+      await loadPreviewFromVm();
+      showToast("Página generada desde Linux y renderizada en vivo");
+    } catch (err) {
+      showToast(`Error generando página: ${err.message}`);
+    } finally {
+      el.btnPreviewGenPy.disabled = false;
+    }
   };
   el.btnFilesRefresh.onclick = () => renderSharedFiles();
 
