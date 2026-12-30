@@ -1,0 +1,17 @@
+{
+  "name": "node-vmm-browser-playground",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-install static WebAssembly browser playground and ESM SDK for node-vmm",
+  "scripts": {
+    "build": "node build-static.mjs",
+    "serve": "node serve-static.mjs"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-web-links": "^0.11.0",
+    "@xterm/xterm": "^5.5.0",
+    "v86": "^0.5.553"
+  }
+}

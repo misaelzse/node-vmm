@@ -1,0 +1,55 @@
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "browser/**"
+      - "src/rootfs.ts"
+      - "src/oci.ts"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd3f7d68200
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "20"
+      - name: Install e2fsprogs for ext4 rootfs builds
+        run: sudo apt-get update && sudo apt-get install -y e2fsprogs cpio
+      - name: Build node-vmm TypeScript builder (no native addon required)
+        env:
+          NODE_VMM_SKIP_NATIVE: "1"
+        run: |
+          npm ci --ignore-scripts
+          npm run build:ts
+      - name: Install browser runtime vendor dependencies (v86 + xterm.js)
+        working-directory: browser
+        run: npm install --no-audit --no-fund
+      - name: Build zero-install static playground & SDK bundle
+        run: node browser/build-static.mjs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: browser/dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

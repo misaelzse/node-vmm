@@ -5,6 +5,9 @@ coverage/
 .nyc_output/
 *.log
 *.ext4
+*.ext4.gz
+browser/dist/
+browser/node_modules/
 *.gcov
 *.gcda
 *.gcno

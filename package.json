@@ -97,6 +97,8 @@
   ],
   "scripts": {
     "build": "npm run build:native && npm run build:ts",
+    "build:browser": "node browser/build-static.mjs",
+    "serve:browser": "node browser/serve-static.mjs",
     "build:ts": "node scripts/clean-dist.mjs && tsc -p tsconfig.json",
     "build:native": "node scripts/build-native.mjs --required",
     "build:prebuild": "npm run build:native && node scripts/package-prebuild.mjs",

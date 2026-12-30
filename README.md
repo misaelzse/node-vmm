@@ -10,7 +10,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg?style=flat" alt="License: MIT" /></a>
   <a href="docs/sdk.md"><img src="https://img.shields.io/badge/types-TypeScript-blue.svg?style=flat" alt="Types" /></a>
   <a href="docs/testing.md"><img src="https://img.shields.io/badge/coverage-100%25-brightgreen.svg?style=flat" alt="Coverage" /></a>
-  <a href="#requirements"><img src="https://img.shields.io/badge/runtime-Linux%2FKVM%20%7C%20Windows%2FWHP%20%7C%20macOS%2FHVF-2ea44f.svg?style=flat" alt="Runtime" /></a>
+  <a href="#requirements"><img src="https://img.shields.io/badge/runtime-Linux%2FKVM%20%7C%20Windows%2FWHP%20%7C%20macOS%2FHVF%20%7C%20Browser%20WASM-2ea44f.svg?style=flat" alt="Runtime" /></a>
+  <a href="https://misaelzse.github.io/node-vmm/"><img src="https://img.shields.io/badge/playground-Zero--Install%20Browser%20WASM-8b5cf6.svg?style=flat" alt="Zero-Install Browser Playground" /></a>
 </p>
 
 **Run real Node apps and lightweight Linux microVMs from TypeScript or JavaScript.**
@@ -66,6 +67,46 @@ covered by the macOS HVF test gate and benchmark suite.
   Vite Vue are booted and checked over HTTP in the KVM gate.
 
 ## See It In Action
+
+### Zero-Install Browser Playground & ESM SDK (100% Client-Side WebAssembly)
+
+No Node.js, no Docker, no native hypervisor, no backend required — open the
+static playground directly in any modern browser at
+**[misaelzse.github.io/node-vmm](https://misaelzse.github.io/node-vmm/)** (or
+build your own static bundle with `npm run build:browser`):
+
+- **3 prebuilt `node-vmm` ext4 distros cached offline in the browser:**
+  `alpine:3.20` (**3.3 MiB** gzipped → 128 MiB writable ext4),
+  `python:3.12-alpine` (**16.9 MiB** → 192 MiB ext4 with full offline Python 3.12
+  + SQLite), and `debian:bookworm-slim` (**28.1 MiB** → 320 MiB ext4).
+- **Zero-upload local disk mounting:** drag & drop any `.ext4`, `.ext4.gz`,
+  `.img`, or `.iso` straight onto the browser tab.
+- **Bidirectional `/mnt/host` shared filesystem (VirtIO-9p):** upload files into
+  Linux and download files Linux writes without any server.
+- **Sub-100 ms RAM snapshots & IndexedDB disk persistence:** freeze/restore CPU+RAM
+  in ~75–125 ms, export `.v86state.gz` snapshots or raw `.ext4` disks (bootable
+  natively with `node-vmm run --rootfs`), and persist disks in browser IndexedDB.
+- **Embeddable Zero-Install Browser SDK (`browser/sdk/node-vmm-browser.mjs`):**
+
+```html
+<script type="module">
+  import { createBrowserVm } from "https://misaelzse.github.io/node-vmm/sdk/node-vmm-browser.mjs";
+
+  const vm = await createBrowserVm({ image: "alpine", waitForReady: true });
+  await vm.writeFile("/hello.txt", "Hello from browser JS!\n");
+  const { stdout, exitCode } = await vm.exec("uname -sr && cat /mnt/host/hello.txt");
+  console.log({ exitCode, stdout });
+  vm.stop();
+</script>
+```
+
+<p align="center">
+  <img src="docs/assets/browser-wasm-zero-install.png" alt="node-vmm Zero-Install Browser Playground landing page with Alpine 3.20, Python 3.12, and Debian 12" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/browser-wasm-python-9p.png" alt="Python 3.12 running 100% client-side in Chrome WebAssembly with VirtIO-9p /mnt/host shared files, RAM snapshots, and IndexedDB persistence" width="100%" />
+</p>
 
 ### Interactive Ubuntu 24.04 & Alpine MicroVMs from a Browser (`xterm.js` + `node-vmm`)
 

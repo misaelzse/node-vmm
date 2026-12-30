@@ -1,0 +1,962 @@
+import {
+  clearBrowserCache,
+  createBrowserVm,
+  deleteSavedDisk,
+  getBrowserCacheStats,
+  listSavedDisks,
+  loadBrowserManifest,
+} from "./sdk/node-vmm-browser.mjs";
+
+const state = {
+  manifest: null,
+  images: [],
+  savedDisks: [],
+  vms: new Map(), // id -> BrowserVm
+  activeVmId: null,
+  selectedLocalFile: null,
+  term: null,
+  fitAddon: null,
+  detachTerm: null,
+  toastTimer: null,
+};
+
+const el = {
+  envMeta: document.getElementById("env-meta"),
+  launchForm: document.getElementById("launch-form"),
+  sourceSelect: document.getElementById("source-select"),
+  dropzoneWrap: document.getElementById("dropzone-wrap"),
+  dropzone: document.getElementById("dropzone"),
+  localFileInput: document.getElementById("local-file-input"),
+  localFileLabel: document.getElementById("local-file-label"),
+  vmName: document.getElementById("vm-name"),
+  vmMem: document.getElementById("vm-mem"),
+  progressBox: document.getElementById("progress-box"),
+  progressLabel: document.getElementById("progress-label"),
+  progressPct: document.getElementById("progress-pct"),
+  progressBar: document.getElementById("progress-bar"),
+  launchBtn: document.getElementById("launch-btn"),
+  vmCount: document.getElementById("vm-count"),
+  vmList: document.getElementById("vm-list"),
+  cacheStatsLabel: document.getElementById("cache-stats-label"),
+  btnClearCache: document.getElementById("btn-clear-cache"),
+  btnOpenSdkEmpty: document.getElementById("btn-open-sdk-empty"),
+  savedDisksList: document.getElementById("saved-disks-list"),
+  // Toolbar
+  vmToolbar: document.getElementById("vm-toolbar"),
+  quickBar: document.getElementById("quick-bar"),
+  quickButtons: document.getElementById("quick-buttons"),
+  activeStatusDot: document.getElementById("active-status-dot"),
+  activeVmName: document.getElementById("active-vm-name"),
+  activeVmState: document.getElementById("active-vm-state"),
+  activeVmMeta: document.getElementById("active-vm-meta"),
+  btnFiles: document.getElementById("btn-files"),
+  btnSdk: document.getElementById("btn-sdk"),
+  btnSnapSave: document.getElementById("btn-snap-save"),
+  btnSnapRestore: document.getElementById("btn-snap-restore"),
+  btnSnapExport: document.getElementById("btn-snap-export"),
+  btnSnapImport: document.getElementById("btn-snap-import"),
+  snapFileInput: document.getElementById("snap-file-input"),
+  btnDiskSave: document.getElementById("btn-disk-save"),
+  btnDiskExport: document.getElementById("btn-disk-export"),
+  btnVga: document.getElementById("btn-vga"),
+  btnPause: document.getElementById("btn-pause"),
+  btnResume: document.getElementById("btn-resume"),
+  btnRestart: document.getElementById("btn-restart"),
+  btnStop: document.getElementById("btn-stop"),
+  btnCtrlC: document.getElementById("btn-ctrlc"),
+  btnLogs: document.getElementById("btn-logs"),
+  // Empty hero
+  emptyState: document.getElementById("empty-state"),
+  distroGrid: document.getElementById("distro-grid"),
+  heroLocalBtn: document.getElementById("hero-local-btn"),
+  heroSdkBtn: document.getElementById("hero-sdk-btn"),
+  // Terminal + drawers
+  terminalWrap: document.getElementById("terminal-wrap"),
+  terminalHost: document.getElementById("terminal"),
+  vgaDrawer: document.getElementById("vga-drawer"),
+  vgaScreen: document.getElementById("vga-screen"),
+  btnCloseVga: document.getElementById("btn-close-vga"),
+  filesDrawer: document.getElementById("files-drawer"),
+  filesList: document.getElementById("files-list"),
+  btnFilesRefresh: document.getElementById("btn-files-refresh"),
+  btnCloseFiles: document.getElementById("btn-close-files"),
+  btnUpload9p: document.getElementById("btn-upload-9p"),
+  btnCreateSample9p: document.getElementById("btn-create-sample-9p"),
+  upload9pInput: document.getElementById("upload-9p-input"),
+  logsDrawer: document.getElementById("logs-drawer"),
+  logsContent: document.getElementById("logs-content"),
+  btnCloseLogs: document.getElementById("btn-close-logs"),
+  // SDK Modal
+  sdkModal: document.getElementById("sdk-modal"),
+  btnCloseSdk: document.getElementById("btn-close-sdk"),
+  sdkSnippet: document.getElementById("sdk-snippet"),
+  btnCopySdk: document.getElementById("btn-copy-sdk"),
+  sdkVmStatus: document.getElementById("sdk-vm-status"),
+  sdkExecCmd: document.getElementById("sdk-exec-cmd"),
+  btnSdkExec: document.getElementById("btn-sdk-exec"),
+  sdkExecOut: document.getElementById("sdk-exec-out"),
+  // Overlay & toast
+  globalDropOverlay: document.getElementById("global-drop-overlay"),
+  toast: document.getElementById("toast"),
+};
+
+const QUICK_SNIPPETS = {
+  alpine: [
+    { label: "Info Linux", cmd: "uname -a && cat /etc/os-release && df -h /\n" },
+    { label: "Probar /mnt/host", cmd: "echo 'Escrito desde Alpine WASM!' > /mnt/host/desde-linux.txt && ls -lh /mnt/host\n" },
+    { label: "CPU / Memoria", cmd: "cat /proc/cpuinfo | head -n 10 && free -m\n" },
+    { label: "Ver montajes", cmd: "mount | grep -E 'ext4|9p'\n" },
+  ],
+  python: [
+    {
+      label: "Python 3.12 demo",
+      cmd: `python3 -c "import sys, platform, math; print('Python', sys.version.split()[0], platform.machine(), 'pi =', round(math.pi, 6))"\n`,
+    },
+    {
+      label: "SQLite en RAM",
+      cmd: `python3 -c "import sqlite3; c=sqlite3.connect(':memory:'); c.execute('create table t(k,v)'); c.execute('insert into t values(?,?)',('engine','node-vmm-wasm')); print(c.execute('select * from t').fetchall())"\n`,
+    },
+    {
+      label: "Exportar JSON a /mnt/host",
+      cmd: `python3 -c "import json, os; open('/mnt/host/report.json','w').write(json.dumps({'kernel':os.uname().release,'ok':True},indent=2))" && cat /mnt/host/report.json\n`,
+    },
+    { label: "Info Linux", cmd: "uname -a && python3 --version && df -h /\n" },
+  ],
+  debian: [
+    { label: "Info Debian", cmd: "uname -a && cat /etc/os-release && df -h /\n" },
+    { label: "Perl + Bash", cmd: `perl -e 'printf "Perl %s corriendo en %s!\\n", $^V, $^O' && bash --version | head -n 1\n` },
+    { label: "Probar /mnt/host", cmd: "echo 'Hola desde Debian 12 WASM!' > /mnt/host/debian.txt && ls -lh /mnt/host\n" },
+    { label: "Ver montajes", cmd: "mount | grep -E 'ext4|9p'\n" },
+  ],
+};
+
+function showToast(msg, ms = 3200) {
+  el.toast.textContent = msg;
+  el.toast.classList.remove("hidden");
+  clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => el.toast.classList.add("hidden"), ms);
+}
+
+function fmtBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MiB`;
+}
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function stateLabel(st) {
+  switch (st) {
+    case "preparing":
+      return "Preparando";
+    case "starting":
+      return "Arrancando";
+    case "running":
+      return "En ejecución";
+    case "paused":
+      return "Pausada";
+    case "exited":
+      return "Detenida";
+    default:
+      return st || "—";
+  }
+}
+
+function getActiveVm() {
+  return state.activeVmId ? state.vms.get(state.activeVmId) || null : null;
+}
+
+function initTerminal() {
+  if (state.term) return;
+  const term = new window.Terminal({
+    cursorBlink: true,
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+    fontSize: 13,
+    lineHeight: 1.25,
+    scrollback: 5000,
+    convertEol: false,
+    theme: {
+      background: "#080b11",
+      foreground: "#e6edf7",
+      cursor: "#a78bfa",
+      selectionBackground: "rgba(139, 92, 246, 0.35)",
+      black: "#111827",
+      red: "#f87171",
+      green: "#4ade80",
+      yellow: "#fbbf24",
+      blue: "#60a5fa",
+      magenta: "#c084fc",
+      cyan: "#22d3ee",
+      white: "#e5e7eb",
+      brightBlack: "#6b7280",
+      brightRed: "#fca5a5",
+      brightGreen: "#86efac",
+      brightYellow: "#fde047",
+      brightBlue: "#93c5fd",
+      brightMagenta: "#d8b4fe",
+      brightCyan: "#67e8f9",
+      brightWhite: "#ffffff",
+    },
+  });
+
+  const fitAddon = new window.FitAddon.FitAddon();
+  const webLinksAddon = new window.WebLinksAddon.WebLinksAddon();
+  term.loadAddon(fitAddon);
+  term.loadAddon(webLinksAddon);
+  term.open(el.terminalHost);
+  fitAddon.fit();
+
+  term.onData((data) => {
+    const vm = getActiveVm();
+    vm?.write(data);
+  });
+
+  const ro = new ResizeObserver(() => {
+    if (!state.fitAddon || el.terminalWrap.classList.contains("hidden")) return;
+    try {
+      state.fitAddon.fit();
+    } catch {
+      // ignore
+    }
+  });
+  ro.observe(el.terminalHost);
+
+  state.term = term;
+  state.fitAddon = fitAddon;
+}
+
+function getTerminalGeometry() {
+  if (state.term && state.fitAddon && !el.terminalWrap.classList.contains("hidden")) {
+    try {
+      state.fitAddon.fit();
+      return { cols: state.term.cols || 110, rows: state.term.rows || 32 };
+    } catch {
+      // fallback
+    }
+  }
+  const cols = Math.max(80, Math.floor((window.innerWidth - 360) / 8.1));
+  const rows = Math.max(24, Math.floor((window.innerHeight - 140) / 18));
+  return { cols, rows };
+}
+
+function attachTerminalToVm(vm) {
+  initTerminal();
+  if (state.detachTerm) {
+    state.detachTerm();
+    state.detachTerm = null;
+  }
+  state.term.reset();
+  setTimeout(() => {
+    try {
+      state.fitAddon.fit();
+      state.term.focus();
+    } catch {
+      // ignore
+    }
+  }, 30);
+
+  if (!vm) return;
+  const hist = vm.getHistory();
+  if (hist.byteLength > 0) {
+    state.term.write(hist);
+  }
+  state.detachTerm = vm.onOutput((chunk) => {
+    state.term.write(chunk);
+  });
+}
+
+function renderActiveVm() {
+  const vm = getActiveVm();
+  if (!vm) {
+    el.vmToolbar.classList.add("hidden");
+    el.quickBar.classList.add("hidden");
+    el.terminalWrap.classList.add("hidden");
+    el.emptyState.classList.remove("hidden");
+    el.sdkVmStatus.textContent = "Sin VM activa (arrancá una primero)";
+    el.btnSdkExec.disabled = true;
+    return;
+  }
+
+  const s = vm.getStats();
+  el.emptyState.classList.add("hidden");
+  el.vmToolbar.classList.remove("hidden");
+  el.quickBar.classList.remove("hidden");
+  el.terminalWrap.classList.remove("hidden");
+
+  el.activeStatusDot.className = `status-dot ${s.state}`;
+  el.activeVmName.textContent = s.name;
+  el.activeVmState.className = `state-badge ${s.state}`;
+  el.activeVmState.textContent = stateLabel(s.state);
+
+  const meta = [s.image, `${s.memMiB} MiB RAM · ${s.diskMiB} MiB ext4`];
+  if (s.cachedDisk) meta.push("caché offline");
+  if (s.bootMs) meta.push(`boot ${(s.bootMs / 1000).toFixed(1)}s`);
+  if (s.has9p) meta.push("9p /mnt/host");
+  if (s.hasSnapshot) meta.push(`snapshot ${(s.snapshotBytes / 1024 / 1024).toFixed(0)} MiB`);
+  el.activeVmMeta.innerHTML = meta.map((m) => `<span>${m}</span>`).join("");
+
+  const isRunning = s.state === "running";
+  const isPaused = s.state === "paused";
+  const isLive = isRunning || isPaused || s.state === "starting";
+
+  el.btnFiles.disabled = !s.has9p;
+  el.btnSnapSave.disabled = !(isRunning || isPaused);
+  el.btnSnapRestore.classList.toggle("hidden", !s.hasSnapshot);
+  el.btnSnapExport.disabled = !(isRunning || isPaused);
+  el.btnSnapImport.disabled = !(isRunning || isPaused);
+  el.btnDiskSave.disabled = !s.canExportDisk;
+  el.btnDiskExport.disabled = !s.canExportDisk;
+  el.btnPause.classList.toggle("hidden", !isRunning);
+  el.btnResume.classList.toggle("hidden", !isPaused);
+  el.btnStop.disabled = !isLive;
+  el.btnCtrlC.disabled = !isRunning;
+
+  el.sdkVmStatus.textContent = isRunning
+    ? `VM activa: ${s.name} (${s.ready ? "lista" : "arrancando..."})`
+    : `VM ${s.name} (${stateLabel(s.state)})`;
+  el.btnSdkExec.disabled = !isRunning;
+
+  const snippets = QUICK_SNIPPETS[s.family] || QUICK_SNIPPETS.alpine;
+  el.quickButtons.innerHTML = "";
+  for (const sn of snippets) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "quick-chip";
+    btn.textContent = sn.label;
+    btn.disabled = !isRunning;
+    btn.onclick = () => {
+      vm.write(sn.cmd);
+      state.term?.focus();
+    };
+    el.quickButtons.appendChild(btn);
+  }
+
+  el.logsContent.textContent = s.logs
+    .map((entry) => `[${entry.ts.slice(11, 19)}] ${entry.text}`)
+    .join("\n");
+}
+
+function renderVmList() {
+  const list = Array.from(state.vms.values());
+  el.vmCount.textContent = String(list.length);
+  el.vmList.innerHTML = "";
+  if (list.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "muted";
+    empty.style.padding = "4px 2px";
+    empty.textContent = "Elegí una distro o arrastrá un .ext4 para arrancar.";
+    el.vmList.appendChild(empty);
+    return;
+  }
+
+  for (const vm of list) {
+    const s = vm.getStats();
+    const card = document.createElement("div");
+    card.className = `vm-item${vm.id === state.activeVmId ? " active" : ""}`;
+    card.onclick = () => selectVm(vm.id);
+
+    const top = document.createElement("div");
+    top.className = "vm-item-top";
+
+    const nameWrap = document.createElement("div");
+    nameWrap.className = "vm-item-name";
+    const dot = document.createElement("span");
+    dot.className = `status-dot ${s.state}`;
+    const label = document.createElement("span");
+    label.className = "label-text";
+    label.textContent = s.name;
+    nameWrap.append(dot, label);
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "vm-item-delete";
+    delBtn.title = "Detener y quitar VM";
+    delBtn.textContent = "✕";
+    delBtn.onclick = (e) => {
+      e.stopPropagation();
+      vm.stop();
+      state.vms.delete(vm.id);
+      if (state.activeVmId === vm.id) {
+        const next = state.vms.keys().next().value || null;
+        state.activeVmId = next;
+        attachTerminalToVm(next ? state.vms.get(next) : null);
+      }
+      renderVmList();
+      renderActiveVm();
+    };
+
+    top.append(nameWrap, delBtn);
+
+    const sub = document.createElement("div");
+    sub.className = "vm-item-sub";
+    const left = document.createElement("span");
+    left.textContent = s.image;
+    const right = document.createElement("span");
+    right.textContent = stateLabel(s.state);
+    sub.append(left, right);
+
+    card.append(top, sub);
+    el.vmList.appendChild(card);
+  }
+}
+
+function selectVm(vmId) {
+  if (state.activeVmId === vmId) {
+    renderVmList();
+    renderActiveVm();
+    return;
+  }
+  state.activeVmId = vmId;
+  renderVmList();
+  renderActiveVm();
+  attachTerminalToVm(state.vms.get(vmId) || null);
+  if (!el.filesDrawer.classList.contains("hidden")) {
+    renderSharedFiles();
+  }
+}
+
+function setProgress(label, pct) {
+  el.progressBox.classList.remove("hidden");
+  el.progressLabel.textContent = label;
+  el.progressPct.textContent = `${Math.round(pct)}%`;
+  el.progressBar.style.width = `${Math.max(2, Math.min(100, pct))}%`;
+}
+
+function clearProgress() {
+  el.progressBox.classList.add("hidden");
+  el.progressBar.style.width = "0%";
+}
+
+async function launchVm(opts) {
+  el.launchBtn.disabled = true;
+  el.launchBtn.textContent = "Preparando Linux...";
+  setProgress("Cargando kernel + imagen...", 5);
+
+  try {
+    const geom = getTerminalGeometry();
+    const vm = await createBrowserVm({
+      ...opts,
+      cols: geom.cols,
+      rows: geom.rows,
+      screenContainer: el.vgaScreen,
+      autostart: false,
+      onProgress: (p) => {
+        if (p.phase === "cache") {
+          setProgress(`Caché offline: ${p.label}`, 100);
+        } else if (p.phase === "download") {
+          const mb = (p.loaded / 1024 / 1024).toFixed(1);
+          const tot = p.total ? `/${(p.total / 1024 / 1024).toFixed(1)} MiB` : " MiB";
+          setProgress(`Descargando ${p.label} (${mb}${tot})`, p.percent || 25);
+        } else if (p.phase === "decompress") {
+          setProgress(`Descomprimiendo ${p.label}...`, p.percent || 65);
+        }
+      },
+      onUpdate: () => {
+        renderVmList();
+        if (state.activeVmId === vm.id) {
+          renderActiveVm();
+        }
+      },
+      onLog: () => {
+        if (state.activeVmId === vm.id) {
+          renderActiveVm();
+          el.logsContent.scrollTop = el.logsContent.scrollHeight;
+        }
+      },
+    });
+
+    state.vms.set(vm.id, vm);
+    selectVm(vm.id);
+    if (vm.source === "local-iso") {
+      el.vgaDrawer.classList.remove("hidden");
+    }
+    vm.start();
+    refreshCacheStats();
+  } catch (err) {
+    showToast(`Error: ${err.message || err}`, 5000);
+  } finally {
+    clearProgress();
+    el.launchBtn.disabled = false;
+    el.launchBtn.textContent = "+ Arrancar Linux en Navegador";
+  }
+}
+
+function renderSharedFiles() {
+  const vm = getActiveVm();
+  el.filesList.innerHTML = "";
+  if (!vm || !vm.getStats().has9p) {
+    el.filesList.innerHTML = `<div class="muted">VirtIO-9p no está disponible para esta VM.</div>`;
+    return;
+  }
+  const files = vm.listSharedFiles("/");
+  if (files.length === 0) {
+    el.filesList.innerHTML = `<div class="muted">Vacío. Subí un archivo o ejecutá <code>echo hi &gt; /mnt/host/test.txt</code> en Linux.</div>`;
+    return;
+  }
+  for (const item of files) {
+    const row = document.createElement("div");
+    row.className = "file-row";
+
+    const info = document.createElement("div");
+    info.className = "file-info";
+    const name = document.createElement("div");
+    name.className = "file-name";
+    name.textContent = item.isDir ? `${item.name}/` : item.name;
+    const size = document.createElement("div");
+    size.className = "file-size";
+    size.textContent = item.isDir ? "Directorio" : `${fmtBytes(item.size)} · ${item.guestPath}`;
+    info.append(name, size);
+
+    const actions = document.createElement("div");
+    actions.className = "saved-disk-actions";
+    if (!item.isDir) {
+      const dl = document.createElement("button");
+      dl.type = "button";
+      dl.className = "btn btn-xs btn-ghost";
+      dl.textContent = "Descargar";
+      dl.onclick = async () => {
+        try {
+          const bytes = await vm.readFile(item.path);
+          triggerDownload(new Blob([bytes]), item.name);
+        } catch (err) {
+          showToast(`No se pudo leer ${item.name}: ${err.message}`);
+        }
+      };
+      actions.appendChild(dl);
+    }
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "btn btn-xs btn-ghost";
+    rm.textContent = "✕";
+    rm.title = "Eliminar";
+    rm.onclick = () => {
+      vm.deleteSharedFile(item.path);
+      renderSharedFiles();
+    };
+    actions.appendChild(rm);
+
+    row.append(info, actions);
+    el.filesList.appendChild(row);
+  }
+}
+
+async function refreshCacheStats() {
+  const stats = await getBrowserCacheStats();
+  if (!stats.supported) {
+    el.cacheStatsLabel.textContent = "Caché offline: no disponible";
+  } else if (stats.count === 0) {
+    el.cacheStatsLabel.textContent = "Caché offline: vacío (se llena al arrancar)";
+  } else {
+    el.cacheStatsLabel.textContent = `Caché offline: ${fmtBytes(stats.totalBytes)} (${stats.count} archivos)`;
+  }
+}
+
+async function refreshSavedDisks() {
+  state.savedDisks = await listSavedDisks();
+  populateSourceSelect();
+  el.savedDisksList.innerHTML = "";
+  for (const d of state.savedDisks) {
+    const row = document.createElement("div");
+    row.className = "saved-disk-row";
+    const name = document.createElement("span");
+    name.className = "saved-disk-name";
+    name.title = `${d.image} · guardado ${d.savedAt}`;
+    name.textContent = `${d.name} (${fmtBytes(d.compressedBytes)})`;
+
+    const actions = document.createElement("div");
+    actions.className = "saved-disk-actions";
+    const bootBtn = document.createElement("button");
+    bootBtn.type = "button";
+    bootBtn.className = "btn btn-xs btn-ghost";
+    bootBtn.textContent = "Arrancar";
+    bootBtn.onclick = () => launchVm({ savedDiskId: d.id, name: d.name, memMiB: d.memMiB });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-xs btn-ghost";
+    delBtn.textContent = "✕";
+    delBtn.title = "Borrar disco guardado";
+    delBtn.onclick = async () => {
+      await deleteSavedDisk(d.id);
+      await refreshSavedDisks();
+      showToast(`Disco "${d.name}" eliminado de IndexedDB`);
+    };
+
+    actions.append(bootBtn, delBtn);
+    row.append(name, actions);
+    el.savedDisksList.appendChild(row);
+  }
+}
+
+function populateSourceSelect() {
+  const prev = el.sourceSelect.value;
+  el.sourceSelect.innerHTML = "";
+
+  const grpPrebuilt = document.createElement("optgroup");
+  grpPrebuilt.label = "Imágenes pre-armadas (node-vmm)";
+  for (const img of state.images) {
+    const opt = document.createElement("option");
+    opt.value = `img:${img.id}`;
+    opt.textContent = `${img.label} (${fmtBytes(img.compressedBytes)})`;
+    grpPrebuilt.appendChild(opt);
+  }
+  el.sourceSelect.appendChild(grpPrebuilt);
+
+  if (state.savedDisks.length > 0) {
+    const grpSaved = document.createElement("optgroup");
+    grpSaved.label = "Guardados en este navegador (IndexedDB)";
+    for (const d of state.savedDisks) {
+      const opt = document.createElement("option");
+      opt.value = `saved:${d.id}`;
+      opt.textContent = `${d.name} · ${d.image} (${fmtBytes(d.compressedBytes)})`;
+      grpSaved.appendChild(opt);
+    }
+    el.sourceSelect.appendChild(grpSaved);
+  }
+
+  const optLocal = document.createElement("option");
+  optLocal.value = "__local__";
+  optLocal.textContent = "Archivo local (.ext4 / .ext4.gz / .img / .iso)...";
+  el.sourceSelect.appendChild(optLocal);
+
+  if (prev && Array.from(el.sourceSelect.options).some((o) => o.value === prev)) {
+    el.sourceSelect.value = prev;
+  }
+  applySourceUi();
+}
+
+function applySourceUi() {
+  const val = el.sourceSelect.value;
+  const isLocal = val === "__local__";
+  el.dropzoneWrap.classList.toggle("hidden", !isLocal);
+  if (val.startsWith("img:")) {
+    const id = val.slice(4);
+    const img = state.images.find((i) => i.id === id);
+    if (img) el.vmMem.value = String(img.memMiB);
+  }
+}
+
+function renderDistroCards() {
+  el.distroGrid.innerHTML = "";
+  for (const img of state.images) {
+    const card = document.createElement("div");
+    card.className = "distro-card";
+    card.innerHTML = `
+      <div class="distro-card-top">
+        <span class="distro-title">${img.shortLabel}</span>
+        <span class="distro-size">${fmtBytes(img.compressedBytes)}</span>
+      </div>
+      <div class="distro-desc">${img.description}</div>
+      <div class="distro-meta">${img.image} · ${img.diskMiB} MiB ext4 · ${img.memMiB} MiB RAM</div>
+    `;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = img.id === "alpine" ? "btn btn-wasm" : "btn btn-ghost";
+    btn.id = `hero-boot-${img.id}`;
+    btn.textContent = `Arrancar ${img.shortLabel}`;
+    btn.onclick = () => launchVm({ image: img.id, name: `${img.id}-browser`, memMiB: img.memMiB });
+    card.appendChild(btn);
+    el.distroGrid.appendChild(card);
+  }
+}
+
+function renderSdkSnippet() {
+  const sdkUrl = new URL("sdk/node-vmm-browser.mjs", window.location.href).href;
+  el.sdkSnippet.textContent = `<script type="module">
+  import { createBrowserVm } from "${sdkUrl}";
+
+  // 1. Arrancá Linux real en el navegador (0 instalación, 0 backend)
+  const vm = await createBrowserVm({ image: "alpine", waitForReady: true });
+
+  // 2. Ejecutá comandos y obtené stdout + exitCode
+  const { stdout, exitCode } = await vm.exec("uname -a && cat /etc/os-release");
+  console.log({ exitCode, stdout });
+
+  // 3. Compartí archivos con Linux via VirtIO-9p (/mnt/host)
+  await vm.writeFile("/hola.txt", "Hola desde JavaScript!\\n");
+  console.log((await vm.exec("cat /mnt/host/hola.txt")).stdout);
+
+  // 4. Snapshots completos de CPU + RAM en ~200 ms
+  const snap = await vm.saveSnapshot();
+  await vm.restoreSnapshot(snap.buffer);
+
+  vm.stop();
+</script>`;
+}
+
+function setLocalFile(file) {
+  state.selectedLocalFile = file || null;
+  if (file) {
+    el.localFileLabel.textContent = `${file.name} (${fmtBytes(file.size)} · listo para montar)`;
+  } else {
+    el.localFileLabel.textContent = "Se monta 100% local en tu navegador (0 bytes subidos)";
+  }
+}
+
+async function bootstrap() {
+  // Register offline service worker (best effort)
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js").catch(() => undefined);
+  }
+
+  const manifest = await loadBrowserManifest();
+  state.manifest = manifest;
+  state.images = manifest.images || [];
+  el.envMeta.textContent = `${manifest.runtime?.kernel || "Linux 6.6"} · v${manifest.version}`;
+
+  renderDistroCards();
+  renderSdkSnippet();
+  await refreshSavedDisks();
+  await refreshCacheStats();
+  renderVmList();
+  renderActiveVm();
+
+  el.sourceSelect.addEventListener("change", applySourceUi);
+
+  // Local dropzone + global window drag & drop
+  el.dropzone.addEventListener("click", () => el.localFileInput.click());
+  el.localFileInput.addEventListener("change", () => setLocalFile(el.localFileInput.files?.[0]));
+  el.heroLocalBtn.onclick = () => {
+    el.sourceSelect.value = "__local__";
+    applySourceUi();
+    el.localFileInput.click();
+  };
+
+  let dragDepth = 0;
+  window.addEventListener("dragenter", (e) => {
+    e.preventDefault();
+    dragDepth += 1;
+    el.globalDropOverlay.classList.remove("hidden");
+  });
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("dragleave", () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) el.globalDropOverlay.classList.add("hidden");
+  });
+  window.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    el.globalDropOverlay.classList.add("hidden");
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    el.sourceSelect.value = "__local__";
+    applySourceUi();
+    setLocalFile(file);
+    showToast(`Archivo listo: ${file.name} — arrancando...`);
+    launchVm({ localFile: file, memMiB: Number(el.vmMem.value) });
+  });
+
+  // Launch form submit
+  el.launchForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const val = el.sourceSelect.value;
+    const name = el.vmName.value.trim() || undefined;
+    const memMiB = Number(el.vmMem.value) || 256;
+    if (val === "__local__") {
+      if (!state.selectedLocalFile) {
+        showToast("Seleccioná o arrastrá un archivo .ext4, .ext4.gz, .img o .iso");
+        return;
+      }
+      launchVm({ localFile: state.selectedLocalFile, name, memMiB });
+      return;
+    }
+    if (val.startsWith("saved:")) {
+      launchVm({ savedDiskId: val.slice(6), name, memMiB });
+      return;
+    }
+    const id = val.startsWith("img:") ? val.slice(4) : "alpine";
+    launchVm({ image: id, name, memMiB });
+  });
+
+  // Toolbar controls
+  el.btnFiles.onclick = () => {
+    const willOpen = el.filesDrawer.classList.contains("hidden");
+    el.filesDrawer.classList.toggle("hidden", !willOpen);
+    el.btnFiles.classList.toggle("active-toggle", willOpen);
+    if (willOpen) renderSharedFiles();
+  };
+  el.btnCloseFiles.onclick = () => {
+    el.filesDrawer.classList.add("hidden");
+    el.btnFiles.classList.remove("active-toggle");
+  };
+  el.btnFilesRefresh.onclick = () => renderSharedFiles();
+
+  el.btnUpload9p.onclick = () => el.upload9pInput.click();
+  el.upload9pInput.addEventListener("change", async () => {
+    const vm = getActiveVm();
+    const files = Array.from(el.upload9pInput.files || []);
+    el.upload9pInput.value = "";
+    if (!vm || files.length === 0) return;
+    for (const file of files) {
+      const buf = await file.arrayBuffer();
+      await vm.writeFile(`/${file.name}`, new Uint8Array(buf));
+    }
+    renderSharedFiles();
+    showToast(`${files.length} archivo(s) subidos a /mnt/host/`);
+  });
+
+  el.btnCreateSample9p.onclick = async () => {
+    const vm = getActiveVm();
+    if (!vm) return;
+    await vm.writeFile("/hello.txt", `Hola desde el navegador (${new Date().toISOString()})!\n`);
+    renderSharedFiles();
+    showToast("Creado /mnt/host/hello.txt");
+  };
+
+  // Snapshots
+  el.btnSnapSave.onclick = async () => {
+    const vm = getActiveVm();
+    if (!vm) return;
+    try {
+      const res = await vm.saveSnapshot();
+      showToast(`Snapshot RAM guardado (${fmtBytes(res.bytes)} en ${res.ms} ms)`);
+    } catch (err) {
+      showToast(`Error snapshot: ${err.message}`);
+    }
+  };
+  el.btnSnapRestore.onclick = async () => {
+    const vm = getActiveVm();
+    if (!vm) return;
+    try {
+      const res = await vm.restoreSnapshot();
+      showToast(`Snapshot RAM restaurado en ${res.ms} ms`);
+    } catch (err) {
+      showToast(`Error restaurando snapshot: ${err.message}`);
+    }
+  };
+  el.btnSnapExport.onclick = async () => {
+    const vm = getActiveVm();
+    if (!vm) return;
+    try {
+      showToast("Comprimiendo snapshot RAM (.v86state.gz)...");
+      const blob = await vm.exportSnapshotBlob({ compress: true });
+      triggerDownload(blob, `${vm.name}.v86state.gz`);
+      showToast(`Snapshot exportado (${fmtBytes(blob.size)})`);
+    } catch (err) {
+      showToast(`Error exportando snapshot: ${err.message}`);
+    }
+  };
+  el.btnSnapImport.onclick = () => el.snapFileInput.click();
+  el.snapFileInput.addEventListener("change", async () => {
+    const vm = getActiveVm();
+    const file = el.snapFileInput.files?.[0];
+    el.snapFileInput.value = "";
+    if (!vm || !file) return;
+    try {
+      const res = await vm.importSnapshot(file);
+      showToast(`Snapshot "${file.name}" restaurado en ${res.ms} ms`);
+    } catch (err) {
+      showToast(`Error importando snapshot: ${err.message}`);
+    }
+  });
+
+  // Disk persistence & export
+  el.btnDiskSave.onclick = async () => {
+    const vm = getActiveVm();
+    if (!vm) return;
+    try {
+      showToast("Guardando disco ext4 en IndexedDB...");
+      const saved = await vm.saveDiskToStorage(vm.name);
+      await refreshSavedDisks();
+      showToast(`Disco "${saved.name}" persistido (${fmtBytes(saved.compressedBytes)} en IndexedDB)`);
+    } catch (err) {
+      showToast(`Error guardando disco: ${err.message}`);
+    }
+  };
+  el.btnDiskExport.onclick = async () => {
+    const vm = getActiveVm();
+    if (!vm) return;
+    try {
+      const blob = await vm.exportDiskBlob({ compress: false });
+      triggerDownload(blob, `${vm.name}.ext4`);
+      showToast(`Disco ${vm.name}.ext4 descargado (${fmtBytes(blob.size)})`);
+    } catch (err) {
+      showToast(`Error exportando disco: ${err.message}`);
+    }
+  };
+
+  // Lifecycle
+  el.btnVga.onclick = () => el.vgaDrawer.classList.toggle("hidden");
+  el.btnCloseVga.onclick = () => el.vgaDrawer.classList.add("hidden");
+  el.btnLogs.onclick = () => el.logsDrawer.classList.toggle("hidden");
+  el.btnCloseLogs.onclick = () => el.logsDrawer.classList.add("hidden");
+  el.btnPause.onclick = () => getActiveVm()?.pause();
+  el.btnResume.onclick = () => getActiveVm()?.resume();
+  el.btnRestart.onclick = () => {
+    const vm = getActiveVm();
+    if (!vm) return;
+    vm.restart(getTerminalGeometry());
+  };
+  el.btnStop.onclick = () => getActiveVm()?.stop();
+  el.btnCtrlC.onclick = () => {
+    getActiveVm()?.sendCtrlC();
+    state.term?.focus();
+  };
+
+  // Cache clear
+  el.btnClearCache.onclick = async () => {
+    await clearBrowserCache();
+    await refreshCacheStats();
+    showToast("Caché offline vaciado");
+  };
+
+  // SDK modal + live vm.exec() runner
+  const openSdk = () => {
+    renderActiveVm();
+    el.sdkModal.classList.remove("hidden");
+  };
+  el.btnSdk.onclick = openSdk;
+  el.btnOpenSdkEmpty.onclick = openSdk;
+  el.heroSdkBtn.onclick = openSdk;
+  el.btnCloseSdk.onclick = () => el.sdkModal.classList.add("hidden");
+  el.sdkModal.addEventListener("click", (e) => {
+    if (e.target === el.sdkModal) el.sdkModal.classList.add("hidden");
+  });
+  el.btnCopySdk.onclick = async () => {
+    await navigator.clipboard.writeText(el.sdkSnippet.textContent);
+    showToast("Snippet ESM copiado al portapapeles");
+  };
+  el.btnSdkExec.onclick = async () => {
+    const vm = getActiveVm();
+    const cmd = el.sdkExecCmd.value.trim();
+    if (!vm || !cmd) return;
+    el.btnSdkExec.disabled = true;
+    el.sdkExecOut.textContent = "// Ejecutando dentro de Linux WASM...";
+    try {
+      const res = await vm.exec(cmd, { timeoutMs: 30000 });
+      el.sdkExecOut.textContent = JSON.stringify(res, null, 2);
+      if (!el.filesDrawer.classList.contains("hidden")) {
+        renderSharedFiles();
+      }
+    } catch (err) {
+      el.sdkExecOut.textContent = `Error: ${err.message || err}`;
+    } finally {
+      el.btnSdkExec.disabled = false;
+    }
+  };
+
+  // Deep-link support: ?image=alpine&autostart=1
+  const params = new URLSearchParams(window.location.search);
+  const autoImage = params.get("image");
+  if (autoImage && params.get("autostart") !== "0") {
+    const found = state.images.find((i) => i.id === autoImage || i.image === autoImage);
+    if (found) {
+      launchVm({ image: found.id, name: `${found.id}-browser`, memMiB: found.memMiB });
+    }
+  }
+}
+
+bootstrap().catch((err) => {
+  console.error(err);
+  el.envMeta.textContent = `Error inicializando: ${err.message || err}`;
+});

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>node-vmm Browser SDK · Zero-Install Demo</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 28px;
+        background: #080b12;
+        color: #e6edf7;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      main {
+        max-width: 780px;
+        margin: 0 auto;
+      }
+      pre {
+        background: #0f1626;
+        border: 1px solid #1f2b42;
+        border-radius: 10px;
+        padding: 14px;
+        overflow-x: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12.5px;
+        line-height: 1.5;
+      }
+      button {
+        background: #8b5cf6;
+        color: #fff;
+        border: none;
+        border-radius: 8px;
+        padding: 9px 14px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      a {
+        color: #a78bfa;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>node-vmm Browser SDK · Zero-Install Demo</h1>
+      <p>
+        Esta página importa <code>./sdk/node-vmm-browser.mjs</code> sin bundler ni servidor, arranca Linux 6.6 en
+        WebAssembly, escribe y lee archivos en <code>/mnt/host</code> (VirtIO-9p), ejecuta comandos via
+        <code>vm.exec()</code> y prueba snapshots RAM. <a href="./">Volver al Playground ↗</a>
+      </p>
+      <p><button id="run">Ejecutar prueba completa con SDK</button></p>
+      <pre id="out">Listo. Hacé click en "Ejecutar prueba completa con SDK".</pre>
+    </main>
+
+    <script type="module">
+      import { createBrowserVm } from "./sdk/node-vmm-browser.mjs";
+
+      const btn = document.getElementById("run");
+      const out = document.getElementById("out");
+      const log = (line) => {
+        out.textContent += (out.textContent ? "\n" : "") + line;
+      };
+
+      btn.onclick = async () => {
+        btn.disabled = true;
+        out.textContent = "";
+        let vm;
+        try {
+          log("[1] Creando VM Linux (alpine:3.20) 100% en el navegador...");
+          vm = await createBrowserVm({ image: "alpine", waitForReady: true });
+          log(`    Lista en ${vm.bootMs} ms`);
+
+          log("[2] Escribiendo /mnt/host/from-js.txt via VirtIO-9p...");
+          await vm.writeFile("/from-js.txt", "Hola desde node-vmm-browser SDK!\n");
+
+          log("[3] Ejecutando comandos reales via vm.exec()...");
+          const res = await vm.exec(
+            "uname -sr && cat /mnt/host/from-js.txt && echo 'Respuesta desde Linux!' > /mnt/host/from-linux.txt",
+          );
+          log(`    exitCode=${res.exitCode} (${res.durationMs} ms)\n${res.stdout.trim()}`);
+
+          log("[4] Leyendo /mnt/host/from-linux.txt de vuelta en JavaScript...");
+          const back = await vm.readTextFile("/from-linux.txt");
+          log(`    Leído: ${JSON.stringify(back.trim())}`);
+
+          log("[5] Guardando y restaurando snapshot CPU+RAM...");
+          const snap = await vm.saveSnapshot();
+          const restored = await vm.restoreSnapshot(snap.buffer);
+          log(`    Guardado ${(snap.bytes / 1024 / 1024).toFixed(1)} MiB (${snap.ms} ms), restaurado en ${restored.ms} ms`);
+          log("\nSDK_DEMO_OK");
+        } catch (err) {
+          log(`ERROR: ${err.stack || err}`);
+        } finally {
+          vm?.stop();
+          btn.disabled = false;
+        }
+      };
+    </script>
+  </body>
+</html>
