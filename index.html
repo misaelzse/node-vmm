@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>node-vmm · Linux en tu Navegador (Cero Instalación · WebAssembly)</title>
+    <meta
+      name="description"
+      content="Arrancá Alpine 3.20, Python 3.12 y Debian 12 en Linux 6.6 100% dentro del navegador con WebAssembly, VirtIO-9p, snapshots RAM y SDK JS embebible sin instalar nada."
+    />
+    <link rel="stylesheet" href="vendor/xterm.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">VM</div>
+          <div class="brand-text">
+            <h1>node-vmm</h1>
+            <p id="env-meta" class="muted">Linux 6.6 · WebAssembly</p>
+          </div>
+          <div class="brand-controls">
+            <button id="btn-theme-toggle" type="button" class="theme-toggle" title="Cambiar tema Claro / Oscuro">
+              ☀
+            </button>
+            <a
+              class="brand-github"
+              href="https://github.com/misaelzse/node-vmm"
+              target="_blank"
+              rel="noreferrer"
+              title="Ver repositorio en GitHub"
+            >
+              GitHub ↗
+            </a>
+          </div>
+        </div>
+
+        <section class="card launch-card">
+          <div class="section-header-tight">
+            <span class="section-title">Montar en Navegador</span>
+            <span class="runtime-chip wasm">WASM · 9p</span>
+          </div>
+
+          <form id="launch-form" class="launch-form">
+            <label class="field">
+              <span>Imagen / Disco</span>
+              <select id="source-select"></select>
+            </label>
+
+            <div id="dropzone-wrap" class="hidden">
+              <div id="dropzone" class="dropzone" tabindex="0">
+                <input id="local-file-input" type="file" accept=".ext4,.gz,.img,.iso,.raw" class="hidden" />
+                <div class="dropzone-title">
+                  Arrastrá o elegí un <code>.ext4</code> / <code>.ext4.gz</code> / <code>.img</code> / <code>.iso</code>
+                </div>
+                <div id="local-file-label" class="dropzone-sub">
+                  Se monta 100% local en tu navegador (0 bytes subidos)
+                </div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <label class="field">
+                <span>Nombre (opcional)</span>
+                <input id="vm-name" type="text" placeholder="ej. linux-lab" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>RAM</span>
+                <select id="vm-mem">
+                  <option value="128">128 MiB</option>
+                  <option value="256" selected>256 MiB</option>
+                  <option value="320">320 MiB</option>
+                  <option value="384">384 MiB</option>
+                  <option value="512">512 MiB</option>
+                </select>
+              </label>
+            </div>
+
+            <label class="field">
+              <span>Red / Internet (sin servidor local)</span>
+              <select id="vm-net">
+                <option value="wisps://wisp.mercurywork.shop/" selected>Internet TCP (Wisp · mercurywork.shop)</option>
+                <option value="wisps://anura.pro/">Internet TCP (Wisp · anura.pro)</option>
+                <option value="fetch">HTTP Fetch del navegador (sin relay)</option>
+                <option value="inbrowser">LAN entre VMs del navegador</option>
+                <option value="">Sin red (100% offline)</option>
+              </select>
+            </label>
+
+            <div id="progress-box" class="progress-box hidden">
+              <div class="progress-meta">
+                <span id="progress-label">Preparando...</span>
+                <span id="progress-pct">0%</span>
+              </div>
+              <div class="progress-track">
+                <div id="progress-bar" class="progress-bar" style="width: 0%"></div>
+              </div>
+            </div>
+
+            <button id="launch-btn" type="submit" class="btn btn-wasm">
+              + Arrancar Linux en Navegador
+            </button>
+          </form>
+        </section>
+
+        <section class="vm-list-section">
+          <div class="section-header">
+            <span class="section-title">Instancias activas</span>
+            <span id="vm-count" class="pill">0</span>
+          </div>
+          <div id="vm-list" class="vm-list"></div>
+        </section>
+
+        <section class="card storage-card">
+          <div class="section-header-tight">
+            <span class="section-title">Offline &amp; Discos</span>
+            <button id="btn-open-sdk-empty" type="button" class="btn btn-xs btn-ghost">&lt;/&gt; SDK</button>
+          </div>
+          <div class="storage-row">
+            <span id="cache-stats-label" class="muted">Caché offline: comprobando...</span>
+            <button id="btn-clear-cache" type="button" class="btn btn-xs btn-ghost" title="Vaciar Cache API">
+              Limpiar
+            </button>
+          </div>
+          <div id="saved-disks-list" class="saved-disks-list"></div>
+        </section>
+      </aside>
+
+      <main class="workspace">
+        <header id="vm-toolbar" class="toolbar hidden">
+          <div class="toolbar-left">
+            <span id="active-status-dot" class="status-dot"></span>
+            <div class="toolbar-title-wrap">
+              <div class="toolbar-title-row">
+                <h2 id="active-vm-name">—</h2>
+                <span class="runtime-chip wasm">WASM · Navegador</span>
+                <span id="active-vm-state" class="state-badge">—</span>
+              </div>
+              <div id="active-vm-meta" class="toolbar-meta"></div>
+            </div>
+          </div>
+
+          <div class="toolbar-actions">
+            <button id="btn-files" class="btn btn-ghost" title="Carpeta compartida bidireccional /mnt/host (VirtIO-9p)">
+              Archivos /mnt/host
+            </button>
+            <button id="btn-preview" class="btn btn-ghost" title="Levantar servidor HTTP dentro de Linux y abrirlo por web (puerto virtual sin servidor externo)">
+              Servidor Web
+            </button>
+            <button id="btn-sdk" class="btn btn-ghost" title="Probar SDK JS embebible en vivo">
+              &lt;/&gt; SDK
+            </button>
+            <span class="divider"></span>
+            <button id="btn-snap-save" class="btn btn-ghost" title="Guardar estado completo CPU + RAM en memoria">
+              Guardar RAM
+            </button>
+            <button id="btn-snap-restore" class="btn btn-ghost hidden" title="Restaurar estado CPU + RAM en ~200 ms">
+              Restaurar RAM
+            </button>
+            <button id="btn-snap-export" class="btn btn-ghost" title="Descargar snapshot comprimido (.v86state.gz)">
+              Exportar Snap
+            </button>
+            <button id="btn-snap-import" class="btn btn-ghost" title="Importar snapshot (.v86state o .v86state.gz)">
+              Importar Snap
+            </button>
+            <input id="snap-file-input" type="file" accept=".v86state,.gz,.bin" class="hidden" />
+            <span class="divider"></span>
+            <button id="btn-disk-save" class="btn btn-ghost" title="Persistir disco ext4 en IndexedDB del navegador">
+              Guardar Disco
+            </button>
+            <button id="btn-disk-export" class="btn btn-ghost" title="Descargar imagen .ext4 modificada (compatible con node-vmm nativo)">
+              Descargar .ext4
+            </button>
+            <span class="divider"></span>
+            <button id="btn-lock-mouse" class="btn btn-wasm hidden" title="Capturar puntero del mouse dentro del escritorio (ESC para liberar)">
+              Capturar Mouse
+            </button>
+            <button id="btn-fullscreen" class="btn btn-ghost hidden" title="Abrir escritorio en pantalla completa">
+              Pantalla Completa
+            </button>
+            <button id="btn-send-enter" class="btn btn-ghost hidden" title="Enviar tecla Enter al menú de arranque">
+              Enter ↵
+            </button>
+            <button id="btn-vga" class="btn btn-ghost" title="Mostrar/ocultar consola VGA">VGA</button>
+            <button id="btn-pause" class="btn btn-ghost" title="Pausar CPU">Pausar</button>
+            <button id="btn-resume" class="btn btn-ghost hidden" title="Reanudar CPU">Reanudar</button>
+            <button id="btn-restart" class="btn btn-ghost" title="Reiniciar Linux conservando cambios del disco">Reiniciar</button>
+            <button id="btn-stop" class="btn btn-danger-ghost" title="Detener VM">Detener</button>
+            <button id="btn-ctrlc" class="btn btn-ghost" title="Enviar Ctrl+C">Ctrl+C</button>
+            <button id="btn-logs" class="btn btn-ghost" title="Ver logs de arranque">Logs</button>
+          </div>
+        </header>
+
+        <div id="quick-bar" class="quick-bar hidden">
+          <span class="quick-label">Acciones rápidas:</span>
+          <div id="quick-buttons" class="quick-buttons"></div>
+        </div>
+
+        <div id="empty-state" class="empty-state">
+          <div class="empty-card">
+            <div class="empty-badge">100% en tu navegador · WebAssembly (v86) + Linux 6.6 + VirtIO-9p</div>
+            <h2>Linux real en el navegador, sin instalar nada</h2>
+            <p class="empty-desc">
+              Imágenes <code>.ext4</code> construidas por <code>node-vmm</code> corriendo 100% client-side en
+              WebAssembly — sin servidor, sin Docker, sin Node y con caché offline automática tras la primera carga.
+              Incluye carpeta compartida <code>/mnt/host</code>, snapshots de RAM exportables, persistencia en
+              IndexedDB y SDK JS embebible.
+            </p>
+
+            <div id="distro-grid" class="distro-grid"></div>
+
+            <div class="empty-secondary">
+              <button id="hero-multi-btn" type="button" class="btn btn-primary">
+                Lanzar 3 Linux en paralelo (Alpine + Python + Debian)
+              </button>
+              <button id="hero-local-btn" type="button" class="btn btn-ghost">
+                Montar .ext4 / .img / .iso local (sin subir)
+              </button>
+              <button id="hero-sdk-btn" type="button" class="btn btn-ghost">
+                Ver SDK JS embebible (&lt;script type="module"&gt;)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="terminal-wrap" class="terminal-wrap hidden">
+          <div id="vga-drawer" class="drawer vga-drawer hidden">
+            <div class="drawer-header">
+              <span>Pantalla VGA (v86 WASM)</span>
+              <button id="btn-close-vga" class="btn btn-xs btn-ghost">Cerrar</button>
+            </div>
+            <div id="vga-screen" class="vga-screen">
+              <div style="white-space: pre; font: 14px monospace; line-height: 14px"></div>
+              <canvas style="display: none"></canvas>
+            </div>
+          </div>
+
+          <div id="desktop-stage" class="desktop-stage hidden">
+            <div class="desktop-hint">
+              <span>Hacé click sobre el escritorio para capturar el mouse y escribir · <strong>ESC</strong> libera el puntero</span>
+            </div>
+            <div id="desktop-canvas-host" class="desktop-canvas-host"></div>
+          </div>
+
+          <div id="terminal" class="terminal-host"></div>
+
+          <div id="files-drawer" class="drawer side-drawer hidden">
+            <div class="drawer-header">
+              <span>Archivos <code>/mnt/host</code> (9p)</span>
+              <div class="drawer-header-actions">
+                <button id="btn-files-refresh" class="btn btn-xs btn-ghost">Actualizar</button>
+                <button id="btn-close-files" class="btn btn-xs btn-ghost">Cerrar</button>
+              </div>
+            </div>
+            <div class="drawer-body">
+              <p class="drawer-hint">
+                Los archivos que subas acá aparecen al instante dentro de Linux en <code>/mnt/host/</code>, y
+                cualquier archivo que Linux escriba ahí podés descargarlo acá abajo.
+              </p>
+              <div class="files-actions">
+                <button id="btn-upload-9p" class="btn btn-wasm btn-sm">+ Subir archivo a /mnt/host</button>
+                <button id="btn-create-sample-9p" class="btn btn-ghost btn-sm">Crear hello.txt</button>
+                <input id="upload-9p-input" type="file" multiple class="hidden" />
+              </div>
+              <div id="files-list" class="files-list"></div>
+            </div>
+          </div>
+
+          <div id="preview-drawer" class="drawer side-drawer preview-drawer hidden">
+            <div class="drawer-header">
+              <span>Servidor Web dentro de Linux (puerto virtual)</span>
+              <button id="btn-close-preview" class="btn btn-xs btn-ghost">Cerrar</button>
+            </div>
+            <div class="drawer-body">
+              <p class="drawer-hint">
+                Levantá un servidor HTTP real dentro de Linux (por ej. <code>python3 -m http.server 8000</code> o el
+                servidor demo de abajo) y conectate directo por web sin ningún servidor externo.
+              </p>
+              <div class="preview-controls">
+                <button id="btn-start-web-srv" type="button" class="btn btn-primary btn-sm">
+                  + Levantar servidor en :8000
+                </button>
+                <button id="btn-open-web-tab" type="button" class="btn btn-ghost btn-sm">
+                  Abrir en pestaña ↗
+                </button>
+              </div>
+              <div class="server-url-row">
+                <span class="server-url-prefix">linux:</span>
+                <input id="web-port-input" type="number" value="8000" min="1" max="65535" class="port-input" />
+                <input id="web-path-input" type="text" value="/" placeholder="/" class="path-input" />
+                <button id="btn-web-go" type="button" class="btn btn-ghost btn-sm">Ir / Recargar</button>
+              </div>
+              <iframe id="preview-frame" class="preview-frame preview-frame-tall" sandbox="allow-scripts allow-forms allow-same-origin"></iframe>
+
+              <details class="html-editor-details">
+                <summary>Editor rápido de archivo <code>/mnt/host/index.html</code></summary>
+                <div class="preview-controls" style="margin-top: 8px">
+                  <button id="btn-preview-save" type="button" class="btn btn-ghost btn-xs">Guardar en /mnt/host/index.html</button>
+                  <button id="btn-preview-load" type="button" class="btn btn-ghost btn-xs">Recargar</button>
+                  <button id="btn-preview-gen-py" type="button" class="btn btn-ghost btn-xs">Generar con Linux</button>
+                </div>
+                <textarea id="preview-code" class="code-editor-area" spellcheck="false"></textarea>
+              </details>
+            </div>
+          </div>
+
+          <div id="logs-drawer" class="drawer logs-drawer hidden">
+            <div class="drawer-header">
+              <span>Logs de node-vmm · Browser</span>
+              <button id="btn-close-logs" class="btn btn-xs btn-ghost">Cerrar</button>
+            </div>
+            <pre id="logs-content" class="logs-content"></pre>
+          </div>
+        </div>
+
+        <!-- Global SDK Drawer/Modal (works both with or without an active VM) -->
+        <div id="sdk-modal" class="modal-backdrop hidden">
+          <div class="modal-card">
+            <div class="drawer-header">
+              <span>SDK JS embebible · <code>node-vmm-browser.mjs</code> (cero instalación)</span>
+              <button id="btn-close-sdk" class="btn btn-xs btn-ghost">Cerrar</button>
+            </div>
+            <div class="modal-body">
+              <p class="drawer-hint">
+                Importá <code>createBrowserVm</code> directamente desde cualquier página HTML sin instalar npm ni
+                servidor:
+              </p>
+              <div class="code-box-wrap">
+                <pre id="sdk-snippet" class="code-box"></pre>
+                <button id="btn-copy-sdk" class="btn btn-xs btn-ghost copy-btn">Copiar</button>
+              </div>
+
+              <div class="sdk-runner">
+                <div class="section-header-tight">
+                  <span class="section-title">Probar <code>await vm.exec(...)</code> en la VM activa</span>
+                  <span id="sdk-vm-status" class="muted">Sin VM activa</span>
+                </div>
+                <div class="sdk-exec-row">
+                  <input
+                    id="sdk-exec-cmd"
+                    type="text"
+                    value="uname -a && ls -la /mnt/host"
+                    placeholder="Comando a ejecutar via vm.exec(...)"
+                  />
+                  <button id="btn-sdk-exec" type="button" class="btn btn-wasm btn-sm">Ejecutar vm.exec()</button>
+                </div>
+                <pre id="sdk-exec-out" class="code-box sdk-out">// El resultado JSON { stdout, exitCode, durationMs } aparecerá aquí</pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div id="global-drop-overlay" class="drop-overlay hidden">
+      <div class="drop-overlay-card">
+        <h3>Soltá tu archivo .ext4 / .ext4.gz / .img / .iso</h3>
+        <p>Se montará directo en WebAssembly sin subir nada a ningún servidor.</p>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <script src="vendor/xterm.js"></script>
+    <script src="vendor/addon-fit.js"></script>
+    <script src="vendor/addon-web-links.js"></script>
+    <script src="vendor/libv86.js"></script>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
