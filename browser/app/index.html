@@ -157,6 +157,15 @@
               Descargar .ext4
             </button>
             <span class="divider"></span>
+            <button id="btn-lock-mouse" class="btn btn-wasm hidden" title="Capturar puntero del mouse dentro del escritorio (ESC para liberar)">
+              Capturar Mouse
+            </button>
+            <button id="btn-fullscreen" class="btn btn-ghost hidden" title="Abrir escritorio en pantalla completa">
+              Pantalla Completa
+            </button>
+            <button id="btn-send-enter" class="btn btn-ghost hidden" title="Enviar tecla Enter al menú de arranque">
+              Enter ↵
+            </button>
             <button id="btn-vga" class="btn btn-ghost" title="Mostrar/ocultar consola VGA">VGA</button>
             <button id="btn-pause" class="btn btn-ghost" title="Pausar CPU">Pausar</button>
             <button id="btn-resume" class="btn btn-ghost hidden" title="Reanudar CPU">Reanudar</button>
@@ -206,6 +215,13 @@
               <div style="white-space: pre; font: 14px monospace; line-height: 14px"></div>
               <canvas style="display: none"></canvas>
             </div>
+          </div>
+
+          <div id="desktop-stage" class="desktop-stage hidden">
+            <div class="desktop-hint">
+              <span>Hacé click sobre el escritorio para capturar el mouse y escribir · <strong>ESC</strong> libera el puntero</span>
+            </div>
+            <div id="desktop-canvas-host" class="desktop-canvas-host"></div>
           </div>
 
           <div id="terminal" class="terminal-host"></div>

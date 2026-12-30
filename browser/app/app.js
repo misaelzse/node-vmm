@@ -12,6 +12,7 @@ const state = {
   images: [],
   savedDisks: [],
   vms: new Map(), // id -> BrowserVm
+  guiContainers: new Map(), // id -> HTMLElement
   activeVmId: null,
   selectedLocalFile: null,
   term: null,
@@ -58,6 +59,9 @@ const el = {
   snapFileInput: document.getElementById("snap-file-input"),
   btnDiskSave: document.getElementById("btn-disk-save"),
   btnDiskExport: document.getElementById("btn-disk-export"),
+  btnLockMouse: document.getElementById("btn-lock-mouse"),
+  btnFullscreen: document.getElementById("btn-fullscreen"),
+  btnSendEnter: document.getElementById("btn-send-enter"),
   btnVga: document.getElementById("btn-vga"),
   btnPause: document.getElementById("btn-pause"),
   btnResume: document.getElementById("btn-resume"),
@@ -70,8 +74,10 @@ const el = {
   distroGrid: document.getElementById("distro-grid"),
   heroLocalBtn: document.getElementById("hero-local-btn"),
   heroSdkBtn: document.getElementById("hero-sdk-btn"),
-  // Terminal + drawers
+  // Terminal + desktop + drawers
   terminalWrap: document.getElementById("terminal-wrap"),
+  desktopStage: document.getElementById("desktop-stage"),
+  desktopCanvasHost: document.getElementById("desktop-canvas-host"),
   terminalHost: document.getElementById("terminal"),
   vgaDrawer: document.getElementById("vga-drawer"),
   vgaScreen: document.getElementById("vga-screen"),
@@ -275,6 +281,59 @@ function attachTerminalToVm(vm) {
   });
 }
 
+function makeGuiScreenElement() {
+  const wrap = document.createElement("div");
+  wrap.className = "v86-gui-screen";
+  const textLayer = document.createElement("div");
+  textLayer.style.whiteSpace = "pre";
+  textLayer.style.font = "14px monospace";
+  textLayer.style.lineHeight = "14px";
+  const canvas = document.createElement("canvas");
+  canvas.style.display = "none";
+  wrap.append(textLayer, canvas);
+  return wrap;
+}
+
+function attachActiveViewport(vm) {
+  // Disable keyboard/mouse on non-active GUI VMs so only active desktop receives input
+  for (const [id, other] of state.vms.entries()) {
+    const isThis = Boolean(vm && id === vm.id);
+    if (other.display === "vga") {
+      other.setKeyboardEnabled(isThis);
+      other.setMouseEnabled(isThis);
+      const container = state.guiContainers.get(id);
+      if (container) {
+        container.classList.toggle("hidden", !isThis);
+      }
+    }
+  }
+
+  if (!vm) {
+    attachTerminalToVm(null);
+    return;
+  }
+
+  if (vm.display === "vga") {
+    if (state.detachTerm) {
+      state.detachTerm();
+      state.detachTerm = null;
+    }
+    el.desktopStage.classList.remove("hidden");
+    el.terminalHost.classList.add("hidden");
+    const container = state.guiContainers.get(vm.id);
+    if (container && container.parentElement !== el.desktopCanvasHost) {
+      el.desktopCanvasHost.appendChild(container);
+    }
+    if (container) {
+      container.classList.remove("hidden");
+    }
+  } else {
+    el.desktopStage.classList.add("hidden");
+    el.terminalHost.classList.remove("hidden");
+    attachTerminalToVm(vm);
+  }
+}
+
 function renderActiveVm() {
   const vm = getActiveVm();
   if (!vm) {
@@ -288,17 +347,20 @@ function renderActiveVm() {
   }
 
   const s = vm.getStats();
+  const isGui = s.display === "vga";
   el.emptyState.classList.add("hidden");
   el.vmToolbar.classList.remove("hidden");
-  el.quickBar.classList.remove("hidden");
+  el.quickBar.classList.toggle("hidden", isGui);
   el.terminalWrap.classList.remove("hidden");
+  el.desktopStage.classList.toggle("hidden", !isGui);
+  el.terminalHost.classList.toggle("hidden", isGui);
 
   el.activeStatusDot.className = `status-dot ${s.state}`;
   el.activeVmName.textContent = s.name;
   el.activeVmState.className = `state-badge ${s.state}`;
   el.activeVmState.textContent = stateLabel(s.state);
 
-  const meta = [s.image, `${s.memMiB} MiB RAM · ${s.diskMiB} MiB ext4`];
+  const meta = [s.image, `${s.memMiB} MiB RAM · ${s.diskMiB} MiB${isGui ? " (VGA GUI)" : " ext4"}`];
   if (s.cachedDisk) meta.push("caché offline");
   if (s.bootMs) meta.push(`boot ${(s.bootMs / 1000).toFixed(1)}s`);
   if (s.has9p) meta.push("9p /mnt/host");
@@ -309,7 +371,19 @@ function renderActiveVm() {
   const isPaused = s.state === "paused";
   const isLive = isRunning || isPaused || s.state === "starting";
 
+  el.btnFiles.classList.toggle("hidden", isGui);
   el.btnFiles.disabled = !s.has9p;
+  el.btnSdk.classList.toggle("hidden", isGui);
+  el.btnDiskSave.classList.toggle("hidden", !s.canExportDisk);
+  el.btnDiskExport.classList.toggle("hidden", !s.canExportDisk);
+  el.btnLockMouse.classList.toggle("hidden", !isGui);
+  el.btnLockMouse.disabled = !isRunning;
+  el.btnFullscreen.classList.toggle("hidden", !isGui);
+  el.btnSendEnter.classList.toggle("hidden", !isGui);
+  el.btnSendEnter.disabled = !isRunning;
+  el.btnVga.classList.toggle("hidden", isGui);
+  el.btnCtrlC.classList.toggle("hidden", isGui);
+
   el.btnSnapSave.disabled = !(isRunning || isPaused);
   el.btnSnapRestore.classList.toggle("hidden", !s.hasSnapshot);
   el.btnSnapExport.disabled = !(isRunning || isPaused);
@@ -324,7 +398,7 @@ function renderActiveVm() {
   el.sdkVmStatus.textContent = isRunning
     ? `VM activa: ${s.name} (${s.ready ? "lista" : "arrancando..."})`
     : `VM ${s.name} (${stateLabel(s.state)})`;
-  el.btnSdkExec.disabled = !isRunning;
+  el.btnSdkExec.disabled = !isRunning || isGui;
 
   const snippets = QUICK_SNIPPETS[s.family] || QUICK_SNIPPETS.alpine;
   el.quickButtons.innerHTML = "";
@@ -385,11 +459,16 @@ function renderVmList() {
     delBtn.onclick = (e) => {
       e.stopPropagation();
       vm.stop();
+      const guiEl = state.guiContainers.get(vm.id);
+      if (guiEl) {
+        guiEl.remove();
+        state.guiContainers.delete(vm.id);
+      }
       state.vms.delete(vm.id);
       if (state.activeVmId === vm.id) {
         const next = state.vms.keys().next().value || null;
         state.activeVmId = next;
-        attachTerminalToVm(next ? state.vms.get(next) : null);
+        attachActiveViewport(next ? state.vms.get(next) : null);
       }
       renderVmList();
       renderActiveVm();
@@ -419,7 +498,7 @@ function selectVm(vmId) {
   state.activeVmId = vmId;
   renderVmList();
   renderActiveVm();
-  attachTerminalToVm(state.vms.get(vmId) || null);
+  attachActiveViewport(state.vms.get(vmId) || null);
   if (!el.filesDrawer.classList.contains("hidden")) {
     renderSharedFiles();
   }
@@ -444,11 +523,16 @@ async function launchVm(opts) {
 
   try {
     const geom = getTerminalGeometry();
+    const presetMeta = opts.image ? state.images.find((i) => i.id === opts.image || i.image === opts.image) : null;
+    const willBeGui =
+      presetMeta?.display === "vga" || Boolean(opts.localFile && opts.localFile.name.toLowerCase().endsWith(".iso"));
+    const guiContainer = willBeGui ? makeGuiScreenElement() : null;
+
     const vm = await createBrowserVm({
       ...opts,
       cols: geom.cols,
       rows: geom.rows,
-      screenContainer: el.vgaScreen,
+      screenContainer: guiContainer || el.vgaScreen,
       autostart: false,
       onProgress: (p) => {
         if (p.phase === "cache") {
@@ -475,11 +559,14 @@ async function launchVm(opts) {
       },
     });
 
+    if (guiContainer) {
+      guiContainer.addEventListener("click", () => vm.lockMouse());
+      state.guiContainers.set(vm.id, guiContainer);
+      el.desktopCanvasHost.appendChild(guiContainer);
+    }
+
     state.vms.set(vm.id, vm);
     selectVm(vm.id);
-    if (vm.source === "local-iso") {
-      el.vgaDrawer.classList.remove("hidden");
-    }
     vm.start();
     refreshCacheStats();
   } catch (err) {
@@ -649,21 +736,22 @@ function applySourceUi() {
 function renderDistroCards() {
   el.distroGrid.innerHTML = "";
   for (const img of state.images) {
+    const isGui = img.display === "vga";
     const card = document.createElement("div");
-    card.className = "distro-card";
+    card.className = `distro-card${isGui ? " gui-card" : ""}`;
     card.innerHTML = `
       <div class="distro-card-top">
         <span class="distro-title">${img.shortLabel}</span>
         <span class="distro-size">${fmtBytes(img.compressedBytes)}</span>
       </div>
       <div class="distro-desc">${img.description}</div>
-      <div class="distro-meta">${img.image} · ${img.diskMiB} MiB ext4 · ${img.memMiB} MiB RAM</div>
+      <div class="distro-meta">${isGui ? "Escritorio VGA + Mouse" : `${img.diskMiB} MiB ext4`} · ${img.memMiB} MiB RAM</div>
     `;
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = img.id === "alpine" ? "btn btn-wasm" : "btn btn-ghost";
+    btn.className = img.id === "alpine" || img.id === "kolibri" ? "btn btn-wasm" : "btn btn-ghost";
     btn.id = `hero-boot-${img.id}`;
-    btn.textContent = `Arrancar ${img.shortLabel}`;
+    btn.textContent = isGui ? `Abrir ${img.shortLabel}` : `Arrancar ${img.shortLabel}`;
     btn.onclick = () => launchVm({ image: img.id, name: `${img.id}-browser`, memMiB: img.memMiB });
     card.appendChild(btn);
     el.distroGrid.appendChild(card);
@@ -885,7 +973,14 @@ async function bootstrap() {
     }
   };
 
-  // Lifecycle
+  // Lifecycle & Desktop GUI controls
+  el.btnLockMouse.onclick = () => getActiveVm()?.lockMouse();
+  el.btnSendEnter.onclick = () => getActiveVm()?.pressEnter();
+  el.btnFullscreen.onclick = () => {
+    const vm = getActiveVm();
+    const target = (vm && state.guiContainers.get(vm.id)) || el.desktopCanvasHost;
+    if (target?.requestFullscreen) target.requestFullscreen().catch(() => undefined);
+  };
   el.btnVga.onclick = () => el.vgaDrawer.classList.toggle("hidden");
   el.btnCloseVga.onclick = () => el.vgaDrawer.classList.add("hidden");
   el.btnLogs.onclick = () => el.logsDrawer.classList.toggle("hidden");

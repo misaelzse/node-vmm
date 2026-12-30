@@ -423,6 +423,9 @@ export class BrowserVm {
     this.image = config.image;
     this.imageId = config.imageId || null;
     this.family = config.family || "alpine";
+    this.display = config.display || "serial"; // "serial" | "vga"
+    this.bootMedium = config.bootMedium || "linux-ext4"; // "linux-ext4" | "linux-cdrom" | "floppy" | "cdrom"
+    this.customCmdline = config.customCmdline || null;
     this.source = config.source; // "prebuilt" | "saved-disk" | "local-ext4" | "local-iso"
     this.memMiB = config.memMiB || 256;
     this.diskSizeBytes = config.diskSizeBytes || 0;
@@ -435,6 +438,8 @@ export class BrowserVm {
     this.screenContainer = config.screenContainer || null;
     this.bootBuffers = config.bootBuffers; // { bios, vgaBios, kernel, initramfs }
     this.hdaBuffer = config.hdaBuffer || null; // ArrayBuffer (writable in-place!)
+    this.floppyBuffer = config.floppyBuffer || null;
+    this.cdromBuffer = config.cdromBuffer || null;
     this.localFile = config.localFile || null; // File/Blob for large local ext4/iso
     this.cachedDisk = Boolean(config.cachedDisk);
 
@@ -576,6 +581,8 @@ export class BrowserVm {
       image: this.image,
       imageId: this.imageId,
       family: this.family,
+      display: this.display,
+      bootMedium: this.bootMedium,
       source: this.source,
       state: this.state,
       ready: this.ready,
@@ -588,8 +595,8 @@ export class BrowserVm {
       cachedDisk: this.cachedDisk,
       hasSnapshot: Boolean(this.snapshotBuffer),
       snapshotBytes: this.snapshotBuffer ? this.snapshotBuffer.byteLength : 0,
-      has9p: this.source !== "local-iso" && Boolean(this.emulator?.fs9p),
-      canExportDisk: this.source !== "local-iso",
+      has9p: this.bootMedium === "linux-ext4" && Boolean(this.emulator?.fs9p),
+      canExportDisk: this.bootMedium === "linux-ext4",
       logs: this.logs.slice(-50),
     };
   }
@@ -645,15 +652,16 @@ export class BrowserVm {
         `\x1b[90m  Kernel: Linux 6.6 x86 + ext4 + VirtIO-9p (/mnt/host)\x1b[0m\r\n`,
     );
 
+    const isGui = this.display === "vga";
     const opts = {
       wasm_path: resolveUrl(this.manifest.assets.wasm || "vendor/v86.wasm", this.baseUrl),
       memory_size: this.memMiB * 1024 * 1024,
-      vga_memory_size: 4 * 1024 * 1024,
+      vga_memory_size: (isGui ? 8 : 4) * 1024 * 1024,
       bios: { buffer: this.bootBuffers.bios.slice(0) },
       vga_bios: { buffer: this.bootBuffers.vgaBios.slice(0) },
       autostart: true,
-      disable_keyboard: true,
-      disable_mouse: true,
+      disable_keyboard: !isGui,
+      disable_mouse: !isGui,
       disable_speaker: true,
     };
 
@@ -661,9 +669,20 @@ export class BrowserVm {
       opts.screen_container = this.screenContainer;
     }
 
-    if (this.source === "local-iso") {
-      opts.cdrom = { buffer: this.localFile, async: true };
+    if (this.bootMedium === "floppy") {
+      opts.fda = { buffer: this.floppyBuffer.slice(0) };
+      opts.boot_order = 0x312; // Floppy -> CD -> HD
+    } else if (this.bootMedium === "linux-cdrom") {
+      opts.bzimage = { buffer: this.bootBuffers.kernel.slice(0) };
+      opts.initrd = { buffer: this.bootBuffers.initramfs.slice(0) };
+      opts.cmdline = this.customCmdline || "loglevel=3 cde noapic acpi=off vga=791";
+      opts.cdrom = { buffer: this.cdromBuffer.slice(0) };
       opts.boot_order = 0x213;
+    } else if (this.bootMedium === "cdrom" || this.source === "local-iso") {
+      opts.cdrom = this.cdromBuffer
+        ? { buffer: this.cdromBuffer.slice(0) }
+        : { buffer: this.localFile, async: true };
+      opts.boot_order = 0x213; // CD -> Floppy -> HD
     } else {
       opts.bzimage = { buffer: this.bootBuffers.kernel.slice(0) };
       opts.initrd = { buffer: this.bootBuffers.initramfs.slice(0) };
@@ -684,7 +703,21 @@ export class BrowserVm {
 
     emulator.add_listener("emulator-started", () => {
       this.state = "running";
-      this.pushLog("Motor v86 WASM en ejecución (booteando Linux 6.6...)");
+      this.pushLog(
+        isGui
+          ? "Motor v86 WASM gráfico en ejecución (VGA + mouse + teclado activos)"
+          : "Motor v86 WASM en ejecución (booteando Linux 6.6...)",
+      );
+      if (isGui) {
+        this.bootMs = Math.round(performance.now() - this.bootStartedAt);
+        this.ready = true;
+        // Auto-send Enter after 1.5s on boot menus (KolibriOS / TinyCore Syslinux) so desktop opens faster
+        setTimeout(() => {
+          if (this.emulator && this.state === "running") {
+            this.pressEnter();
+          }
+        }, 1600);
+      }
       this._emitUpdate();
     });
 
@@ -756,6 +789,34 @@ export class BrowserVm {
 
   sendCtrlC() {
     return this.write("\x03");
+  }
+
+  lockMouse() {
+    if (this.emulator && typeof this.emulator.lock_mouse === "function") {
+      this.emulator.lock_mouse();
+    }
+  }
+
+  setKeyboardEnabled(enabled) {
+    if (this.emulator && typeof this.emulator.keyboard_set_status === "function") {
+      this.emulator.keyboard_set_status(Boolean(enabled));
+    }
+  }
+
+  setMouseEnabled(enabled) {
+    if (this.emulator && typeof this.emulator.mouse_set_status === "function") {
+      this.emulator.mouse_set_status(Boolean(enabled));
+    }
+  }
+
+  sendScancodes(codes) {
+    if (this.emulator && typeof this.emulator.keyboard_send_scancodes === "function") {
+      this.emulator.keyboard_send_scancodes(codes);
+    }
+  }
+
+  pressEnter() {
+    this.sendScancodes([0x1c, 0x9c]);
   }
 
   resize(cols, rows) {
@@ -1128,8 +1189,13 @@ export async function createBrowserVm(options = {}) {
   let imageName = options.image || "alpine";
   let imageId = null;
   let family = "alpine";
+  let display = options.display || "serial";
+  let bootMedium = "linux-ext4";
+  let customCmdline = null;
   let memMiB = Number(options.memMiB) || 256;
   let hdaBuffer = null;
+  let floppyBuffer = null;
+  let cdromBuffer = null;
   let localFile = null;
   let diskSizeBytes = 0;
   let cachedDisk = false;
@@ -1143,7 +1209,9 @@ export async function createBrowserVm(options = {}) {
     defaultName = fname.replace(/\.(ext4|img|raw|iso)(\.gz)?$/i, "").slice(0, 20) || `local-${vmSeq}`;
     if (lower.endsWith(".iso")) {
       source = "local-iso";
-      family = "iso";
+      family = "gui";
+      display = "vga";
+      bootMedium = "cdrom";
       diskSizeBytes = localFile.size;
     } else if (lower.endsWith(".gz")) {
       source = "local-ext4";
@@ -1184,27 +1252,45 @@ export async function createBrowserVm(options = {}) {
     imageId = preset.id;
     imageName = preset.image;
     family = preset.family || "alpine";
+    display = preset.display || "serial";
+    bootMedium = preset.bootMedium || "linux-ext4";
+    customCmdline = preset.cmdline || null;
     memMiB = Number(options.memMiB) || preset.memMiB || 256;
     defaultName = `${preset.id}-${vmSeq}`;
 
+    if (preset.kernelUrl && preset.initramfsUrl) {
+      const [kRes, iRes] = await Promise.all([
+        fetchCachedBuffer(resolveUrl(preset.kernelUrl, baseUrl), { label: `${preset.shortLabel} kernel`, onProgress }),
+        fetchCachedBuffer(resolveUrl(preset.initramfsUrl, baseUrl), { label: `${preset.shortLabel} initrd`, onProgress }),
+      ]);
+      bootBuffers.kernel = kRes.buffer;
+      bootBuffers.initramfs = iRes.buffer;
+    }
+
     const diskUrl = resolveUrl(preset.url, baseUrl);
-    const { buffer: gzBuf, cached } = await fetchCachedBuffer(diskUrl, {
+    const { buffer: fetchedBuf, cached } = await fetchCachedBuffer(diskUrl, {
       label: preset.label,
       expectedBytes: preset.compressedBytes,
       onProgress,
     });
     cachedDisk = cached;
 
-    if (preset.compression === "gzip" || isGzipBytes(gzBuf)) {
-      hdaBuffer = await gunzipBuffer(gzBuf, {
+    let rawBuf = fetchedBuf;
+    if (preset.compression === "gzip" || (bootMedium !== "cdrom" && bootMedium !== "linux-cdrom" && isGzipBytes(fetchedBuf))) {
+      rawBuf = await gunzipBuffer(fetchedBuf, {
         expectedBytes: preset.uncompressedBytes,
         label: preset.label,
         onProgress,
       });
-    } else {
-      hdaBuffer = gzBuf;
     }
-    diskSizeBytes = hdaBuffer.byteLength;
+    if (bootMedium === "floppy") {
+      floppyBuffer = rawBuf;
+    } else if (bootMedium === "cdrom" || bootMedium === "linux-cdrom") {
+      cdromBuffer = rawBuf;
+    } else {
+      hdaBuffer = rawBuf;
+    }
+    diskSizeBytes = rawBuf.byteLength;
   }
 
   const vm = new BrowserVm({
@@ -1213,6 +1299,9 @@ export async function createBrowserVm(options = {}) {
     image: imageName,
     imageId,
     family,
+    display,
+    bootMedium,
+    customCmdline,
     source,
     memMiB,
     diskSizeBytes,
@@ -1224,6 +1313,8 @@ export async function createBrowserVm(options = {}) {
     screenContainer: options.screenContainer || null,
     bootBuffers,
     hdaBuffer,
+    floppyBuffer,
+    cdromBuffer,
     localFile,
     cachedDisk,
     onOutput: options.onOutput,

@@ -29,6 +29,8 @@ const OCI_CACHE_DIR = process.env.NODE_VMM_OCI_CACHE || path.join(os.homedir(), 
 
 const SEABIOS_URL = "https://raw.githubusercontent.com/copy/v86/master/bios/seabios.bin";
 const VGABIOS_URL = "https://raw.githubusercontent.com/copy/v86/master/bios/vgabios.bin";
+const KOLIBRI_URL = "https://i.copy.sh/kolibri.img";
+const DSL_URL = "https://i.copy.sh/dsl-4.11.rc2.iso";
 const ALPINE_X86_MAIN = "https://dl-cdn.alpinelinux.org/alpine/v3.20/main/x86";
 const LINUX_VIRT_APK = "linux-virt-6.6.142-r0.apk";
 const BUSYBOX_STATIC_APK = "busybox-static-1.36.1-r31.apk";
@@ -63,24 +65,28 @@ const INITRAMFS_MODULES = [
 const STATIC_IMAGES = [
   {
     id: "alpine",
-    label: "Alpine 3.20 (x86)",
+    label: "Alpine 3.20 (x86 · Terminal)",
     shortLabel: "Alpine 3.20",
     image: "alpine:3.20",
     family: "alpine",
+    display: "serial",
+    bootMedium: "linux-ext4",
     diskMiB: 128,
     memMiB: 256,
     fileBase: "alpine-3.20-x86",
     slugCache: "alpine-3.20-386-128m",
-    description: "Linux 6.6 + Alpine 3.20 liviano (~3.5 MB comprimido). Arranque rápido y caché offline.",
-    badge: "~3.5 MB · Ultra rápido",
+    description: "Linux 6.6 + Alpine 3.20 liviano (~3.3 MiB comprimido). Arranque rápido, VirtIO-9p y caché offline.",
+    badge: "Terminal · 3.3 MiB",
     shell: "/bin/sh",
   },
   {
     id: "python",
-    label: "Python 3.12 · Alpine (x86)",
+    label: "Python 3.12 · Alpine (Terminal)",
     shortLabel: "Python 3.12",
     image: "python:3.12-alpine",
     family: "python",
+    display: "serial",
+    bootMedium: "linux-ext4",
     diskMiB: 192,
     memMiB: 320,
     fileBase: "python-3.12-alpine-x86",
@@ -91,17 +97,56 @@ const STATIC_IMAGES = [
   },
   {
     id: "debian",
-    label: "Debian 12 Slim (x86)",
+    label: "Debian 12 Slim (Terminal)",
     shortLabel: "Debian 12",
     image: "debian:bookworm-slim",
     family: "debian",
+    display: "serial",
+    bootMedium: "linux-ext4",
     diskMiB: 320,
     memMiB: 384,
     fileBase: "debian-12-slim-x86",
     slugCache: "debian-bookworm-slim-386-320m",
     description: "Debian Bookworm GNU/Linux con bash, perl, coreutils y dpkg montado directo en tu navegador.",
-    badge: "GNU/Linux · bash + perl",
+    badge: "GNU/Linux · bash",
     shell: "/bin/bash",
+  },
+];
+
+const STATIC_DESKTOPS = [
+  {
+    id: "kolibri",
+    label: "KolibriOS (Escritorio GUI)",
+    shortLabel: "KolibriOS Desktop",
+    image: "kolibrios-gui",
+    family: "gui",
+    display: "vga",
+    bootMedium: "floppy",
+    urlSource: KOLIBRI_URL,
+    cacheName: "kolibri.img",
+    outFile: "kolibri.img.gz",
+    compress: true,
+    memMiB: 128,
+    diskMiB: 2,
+    description: "Escritorio gráfico completo (mouse, ventanas, paint, terminal y juegos) en menos de 2 segundos.",
+    badge: "Escritorio · <1 MiB",
+  },
+  {
+    id: "dsl",
+    label: "Damn Small Linux (Escritorio X11)",
+    shortLabel: "DSL Linux X11",
+    image: "dsl-4.11-x11",
+    family: "gui",
+    display: "vga",
+    bootMedium: "cdrom",
+    urlSource: DSL_URL,
+    cacheName: "dsl-4.11.rc2.iso",
+    outFile: "dsl-4.11.iso",
+    compress: false,
+    memMiB: 256,
+    diskMiB: 50,
+    description: "Escritorio Linux X11 completo (Fluxbox, Firefox, terminal, editor, paint y archivos) 100% en WASM.",
+    badge: "Linux X11 GUI",
   },
 ];
 
@@ -405,6 +450,8 @@ async function main() {
       shortLabel: spec.shortLabel,
       image: spec.image,
       family: spec.family,
+      display: spec.display || "serial",
+      bootMedium: spec.bootMedium || "linux-ext4",
       description: spec.description,
       badge: spec.badge,
       shell: spec.shell,
@@ -416,6 +463,55 @@ async function main() {
       uncompressedBytes: built.uncompressedBytes,
       sha256: built.sha256,
     });
+  }
+
+  // 4b. Download & bundle open-source GUI desktop OS images (KolibriOS + Tiny Core X11)
+  const targetDesktops = onlyImages
+    ? STATIC_DESKTOPS.filter((d) => onlyImages.includes(d.id))
+    : STATIC_DESKTOPS;
+  for (const desk of targetDesktops) {
+    const rawCache = path.join(IMAGES_CACHE_DIR, desk.cacheName);
+    await downloadFile(desk.urlSource, rawCache);
+    const rawSize = statSync(rawCache).size;
+    const dstPath = path.join(DIST_DIR, "images", desk.outFile);
+    let outSize = rawSize;
+    if (desk.compress) {
+      const gz = gzipSync(readFileSync(rawCache), { level: 9 });
+      writeFileSync(dstPath, gz);
+      outSize = gz.byteLength;
+    } else {
+      copyFileSync(rawCache, dstPath);
+    }
+    const entry = {
+      id: desk.id,
+      label: desk.label,
+      shortLabel: desk.shortLabel,
+      image: desk.image,
+      family: desk.family,
+      display: desk.display,
+      bootMedium: desk.bootMedium,
+      cmdline: desk.cmdline || undefined,
+      description: desk.description,
+      badge: desk.badge,
+      diskMiB: Math.max(1, Math.round(rawSize / 1024 / 1024)),
+      memMiB: desk.memMiB,
+      url: `images/${desk.outFile}`,
+      compression: desk.compress ? "gzip" : "none",
+      compressedBytes: outSize,
+      uncompressedBytes: rawSize,
+      sha256: sha256File(dstPath),
+    };
+    if (desk.extractKernel && desk.extractInitrd) {
+      const kName = `${desk.id}-vmlinuz`;
+      const iName = `${desk.id}-initrd.gz`;
+      const kBuf = execFileSync("tar", ["-xOf", rawCache, desk.extractKernel], { maxBuffer: 32 * 1024 * 1024 });
+      const iBuf = execFileSync("tar", ["-xOf", rawCache, desk.extractInitrd], { maxBuffer: 32 * 1024 * 1024 });
+      writeFileSync(path.join(DIST_DIR, "assets", kName), kBuf);
+      writeFileSync(path.join(DIST_DIR, "assets", iName), iBuf);
+      entry.kernelUrl = `assets/${kName}`;
+      entry.initramfsUrl = `assets/${iName}`;
+    }
+    manifestImages.push(entry);
   }
 
   const pkg = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
