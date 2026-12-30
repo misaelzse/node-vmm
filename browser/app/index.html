@@ -145,8 +145,8 @@
             <button id="btn-files" class="btn btn-ghost" title="Carpeta compartida bidireccional /mnt/host (VirtIO-9p)">
               Archivos /mnt/host
             </button>
-            <button id="btn-preview" class="btn btn-ghost" title="Editor de código y vista previa HTML en vivo desde /mnt/host (sin servidor)">
-              Código &amp; Preview
+            <button id="btn-preview" class="btn btn-ghost" title="Levantar servidor HTTP dentro de Linux y abrirlo por web (puerto virtual sin servidor externo)">
+              Servidor Web
             </button>
             <button id="btn-sdk" class="btn btn-ghost" title="Probar SDK JS embebible en vivo">
               &lt;/&gt; SDK
@@ -269,27 +269,39 @@
 
           <div id="preview-drawer" class="drawer side-drawer preview-drawer hidden">
             <div class="drawer-header">
-              <span>Código &amp; Vista Previa Web (<code>/mnt/host</code>)</span>
+              <span>Servidor Web dentro de Linux (puerto virtual)</span>
               <button id="btn-close-preview" class="btn btn-xs btn-ghost">Cerrar</button>
             </div>
             <div class="drawer-body">
               <p class="drawer-hint">
-                Editá o generá una página web en <code>/mnt/host/index.html</code> desde Linux (Python, Bash o directo
-                acá) y previsualizala en vivo sin ningún servidor.
+                Levantá un servidor HTTP real dentro de Linux (por ej. <code>python3 -m http.server 8000</code> o el
+                servidor demo de abajo) y conectate directo por web sin ningún servidor externo.
               </p>
               <div class="preview-controls">
-                <button id="btn-preview-save" type="button" class="btn btn-primary btn-sm">
-                  Guardar en /mnt/host/index.html &amp; Ver
+                <button id="btn-start-web-srv" type="button" class="btn btn-primary btn-sm">
+                  + Levantar servidor en :8000
                 </button>
-                <button id="btn-preview-load" type="button" class="btn btn-ghost btn-sm">
-                  Recargar desde Linux
-                </button>
-                <button id="btn-preview-gen-py" type="button" class="btn btn-ghost btn-sm">
-                  Generar con Linux (uname)
+                <button id="btn-open-web-tab" type="button" class="btn btn-ghost btn-sm">
+                  Abrir en pestaña ↗
                 </button>
               </div>
-              <textarea id="preview-code" class="code-editor-area" spellcheck="false"></textarea>
-              <iframe id="preview-frame" class="preview-frame" sandbox="allow-scripts"></iframe>
+              <div class="server-url-row">
+                <span class="server-url-prefix">linux:</span>
+                <input id="web-port-input" type="number" value="8000" min="1" max="65535" class="port-input" />
+                <input id="web-path-input" type="text" value="/" placeholder="/" class="path-input" />
+                <button id="btn-web-go" type="button" class="btn btn-ghost btn-sm">Ir / Recargar</button>
+              </div>
+              <iframe id="preview-frame" class="preview-frame preview-frame-tall" sandbox="allow-scripts allow-forms allow-same-origin"></iframe>
+
+              <details class="html-editor-details">
+                <summary>Editor rápido de archivo <code>/mnt/host/index.html</code></summary>
+                <div class="preview-controls" style="margin-top: 8px">
+                  <button id="btn-preview-save" type="button" class="btn btn-ghost btn-xs">Guardar en /mnt/host/index.html</button>
+                  <button id="btn-preview-load" type="button" class="btn btn-ghost btn-xs">Recargar</button>
+                  <button id="btn-preview-gen-py" type="button" class="btn btn-ghost btn-xs">Generar con Linux</button>
+                </div>
+                <textarea id="preview-code" class="code-editor-area" spellcheck="false"></textarea>
+              </details>
             </div>
           </div>
 

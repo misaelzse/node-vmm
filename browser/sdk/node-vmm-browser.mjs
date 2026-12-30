@@ -28,12 +28,222 @@ function resolveUrl(relOrAbs, baseUrl = DEFAULT_BASE_URL) {
 
 function toBase64Utf8(str) {
   const bytes = new TextEncoder().encode(str);
+  return bytesToBase64(bytes);
+}
+
+function bytesToBase64(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   let bin = "";
-  for (let i = 0; i < bytes.length; i++) {
-    bin += String.fromCharCode(bytes[i]);
+  const chunk = 0x8000;
+  for (let i = 0; i < u8.length; i += chunk) {
+    bin += String.fromCharCode(...u8.subarray(i, i + chunk));
   }
   return btoa(bin);
 }
+
+const GUEST_PY_HTTP_BRIDGE = `import base64, http.client, json, os, time
+DIR = "/mnt/host/.vmm-http"
+os.makedirs(DIR, exist_ok=True)
+open("/tmp/vmm-bridge-ready", "w").write("1")
+while True:
+    try:
+        names = [n for n in os.listdir(DIR) if n.startswith("req-") and n.endswith(".json")]
+    except Exception:
+        names = []
+    for name in names:
+        req_path = os.path.join(DIR, name)
+        rid = name[4:-5]
+        res_path = os.path.join(DIR, f"res-{rid}.json")
+        try:
+            with open(req_path, "r") as f:
+                req = json.load(f)
+            try:
+                os.unlink(req_path)
+            except Exception:
+                pass
+            conn = http.client.HTTPConnection("127.0.0.1", int(req.get("port", 8000)), timeout=8)
+            body = base64.b64decode(req.get("bodyBase64") or "") if req.get("bodyBase64") else None
+            hdrs = dict(req.get("headers") or {})
+            hdrs["Host"] = f"127.0.0.1:{req.get('port', 8000)}"
+            conn.request(req.get("method", "GET"), req.get("path", "/"), body=body, headers=hdrs)
+            resp = conn.getresponse()
+            raw = resp.read()
+            out = {
+                "status": resp.status,
+                "headers": {k: v for k, v in resp.getheaders()},
+                "bodyBase64": base64.b64encode(raw).decode("ascii"),
+            }
+            conn.close()
+        except Exception as e:
+            out = {"error": str(e)}
+        try:
+            payload = json.dumps(out)
+            with open(res_path, "w") as f:
+                f.write(payload)
+                f.flush()
+        except Exception:
+            pass
+    time.sleep(0.04)
+`;
+
+const GUEST_SH_HTTP_BRIDGE = `#!/bin/sh
+DIR="/mnt/host/.vmm-http"
+mkdir -p "$DIR"
+while true; do
+  for f in "$DIR"/req-*.meta; do
+    [ -f "$f" ] || break
+    id=$(basename "$f" .meta | sed 's/^req-//')
+    PORT=$(sed -n '1p' "$f")
+    METHOD=$(sed -n '2p' "$f")
+    PATH_REQ=$(sed -n '3p' "$f")
+    rm -f "$f"
+    RAW="/tmp/vmm-raw-$id"
+    if printf '%s %s HTTP/1.0\\r\\nHost: 127.0.0.1:%s\\r\\nConnection: close\\r\\n\\r\\n' "$METHOD" "$PATH_REQ" "$PORT" | nc -w 5 127.0.0.1 "$PORT" > "$RAW" 2>/tmp/vmm-err-$id; then
+      if [ -s "$RAW" ]; then
+        awk 'BEGIN{h=1} /^\\r?$/ && h {h=0; next} h {gsub(/\\r/,""); print}' "$RAW" > "$DIR/.h-$id"
+        awk 'BEGIN{h=1} /^\\r?$/ && h {h=0; next} !h {print}' "$RAW" > "$DIR/.b-$id"
+        mv "$DIR/.b-$id" "$DIR/body-$id"
+        mv "$DIR/.h-$id" "$DIR/hdr-$id"
+      else
+        printf 'Connection refused on port %s\\n' "$PORT" > "$DIR/err-$id"
+      fi
+    else
+      printf 'No server listening on 127.0.0.1:%s\\n' "$PORT" > "$DIR/err-$id"
+    fi
+    rm -f "$RAW" "/tmp/vmm-err-$id"
+  done
+  usleep 50000 2>/dev/null || sleep 1
+done
+`;
+
+const GUEST_PY_DEMO_SERVER = `import http.server, json, os, platform, socketserver, time, urllib.parse
+PORT = int(os.environ.get("VMM_PORT", "8000"))
+START = time.time()
+VISITS = 0
+
+HTML = """<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Servidor Linux en WebAssembly</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;padding:24px;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#09090b;color:#fafafa}
+    .wrap{max-width:740px;margin:0 auto;display:grid;gap:14px}
+    .card{background:#18181b;border:1px solid #27272a;border-radius:10px;padding:18px}
+    h1{margin:0 0 6px;font-size:18px}
+    .muted{color:#a1a1aa;margin:0}
+    .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+    input{flex:1;min-width:180px;background:#09090b;color:#fafafa;border:1px solid #3f3f46;border-radius:7px;padding:8px 10px}
+    button{background:#fafafa;color:#09090b;border:none;border-radius:7px;padding:8px 13px;font-weight:600;cursor:pointer}
+    button:hover{background:#e4e4e7}
+    pre{margin:10px 0 0;background:#09090b;border:1px solid #27272a;border-radius:8px;padding:12px;overflow:auto;font:12px/1.45 ui-monospace,Menlo,monospace;color:#d4d4d8}
+    .pill{display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;background:#27272a;color:#4ade80;margin-left:8px}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Servidor HTTP corriendo dentro de Linux WASM <span class="pill">LIVE :PORT</span></h1>
+      <p class="muted">Servido en tiempo real por Python 3.12 dentro de tu navegador (0 servidor externo, 0 Node).</p>
+      <div class="row">
+        <button onclick="loadInfo()">Consultar GET ./api/info</button>
+        <input id="msg" value="Hola servidor Linux!" />
+        <button onclick="sendEcho()">Probar POST ./api/echo</button>
+      </div>
+      <pre id="out">Cargando datos reales desde Linux...</pre>
+    </div>
+  </div>
+  <script>
+    async function loadInfo() {
+      const r = await fetch('./api/info');
+      document.getElementById('out').textContent = JSON.stringify(await r.json(), null, 2);
+    }
+    async function sendEcho() {
+      const msg = document.getElementById('msg').value;
+      const r = await fetch('./api/echo', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ msg }) });
+      document.getElementById('out').textContent = JSON.stringify(await r.json(), null, 2);
+    }
+    loadInfo();
+  </script>
+</body>
+</html>"""
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+    def _send(self, code, ctype, data):
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        global VISITS
+        VISITS += 1
+        u = urllib.parse.urlparse(self.path)
+        if u.path in ("/", "/index.html"):
+            self._send(200, "text/html; charset=utf-8", HTML.replace("PORT", str(PORT)))
+        elif u.path == "/api/info":
+            self._send(200, "application/json", json.dumps({
+                "ok": True,
+                "server": "Python " + platform.python_version(),
+                "kernel": os.uname().release,
+                "arch": platform.machine(),
+                "hostname": os.uname().nodename,
+                "port": PORT,
+                "visits": VISITS,
+                "uptimeSec": round(time.time() - START, 1),
+                "hostFiles": sorted(os.listdir("/mnt/host")) if os.path.isdir("/mnt/host") else [],
+            }))
+        else:
+            self._send(404, "application/json", json.dumps({"error": "Not found", "path": u.path}))
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length).decode("utf-8", errors="replace") if length > 0 else ""
+        try:
+            payload = json.loads(raw)
+        except Exception:
+            payload = {"raw": raw}
+        self._send(200, "application/json", json.dumps({
+            "echo": payload,
+            "handledBy": f"Linux {os.uname().release} on {os.uname().nodename}:{PORT}",
+            "pid": os.getpid(),
+            "time": time.strftime("%H:%M:%S UTC", time.gmtime()),
+        }))
+
+class ReuseServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    allow_reuse_address = True
+
+srv = ReuseServer(("127.0.0.1", PORT), Handler)
+open("/tmp/vmm-web-ready", "w").write("1")
+srv.serve_forever()
+`;
+
+const GUEST_SH_DEMO_HTML = `<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Servidor Web en Linux WASM</title>
+  <style>
+    body{margin:0;padding:24px;font:14px/1.5 -apple-system,sans-serif;background:#09090b;color:#fafafa}
+    .card{max-width:680px;margin:0 auto;background:#18181b;border:1px solid #27272a;border-radius:10px;padding:18px}
+    code,pre{background:#09090b;border:1px solid #27272a;border-radius:6px;padding:2px 6px;font-family:ui-monospace,Menlo,monospace}
+    pre{padding:12px;overflow:auto}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2 style="margin-top:0">Servidor HTTP vivo dentro de Linux WASM</h2>
+    <p style="color:#a1a1aa">Servido directamente desde <code>/var/www</code> dentro de tu VM Linux en el navegador (0 servidor externo).</p>
+    <p>Editá <code>/var/www/index.html</code> dentro de la terminal y recargá esta página para ver los cambios al instante.</p>
+  </div>
+</body>
+</html>`;
 
 function safeHostname(name) {
   return (
@@ -469,6 +679,9 @@ export class BrowserVm {
     this._serialTail = "";
     this._readyResolvers = [];
     this._execQueue = Promise.resolve();
+    this._httpBridgeMode = null; // "python" | "shell"
+    this._httpBridgePromise = null;
+    this._httpReqSeq = 0;
 
     if (typeof config.onUpdate === "function") this.updateListeners.add(config.onUpdate);
     if (typeof config.onLog === "function") this.logListeners.add(config.onLog);
@@ -1021,6 +1234,127 @@ export class BrowserVm {
     return out.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
   }
 
+  // --- Virtual Inbound HTTP Port Forwarding (Browser -> 127.0.0.1:<port> inside Linux WASM) ---
+
+  async ensureHttpBridge() {
+    if (this._httpBridgeMode) return this._httpBridgeMode;
+    if (this._httpBridgePromise) return this._httpBridgePromise;
+
+    this._httpBridgePromise = (async () => {
+      await this.waitUntilReady(45000);
+      await this.writeFile("/.vmm-bridge.py", GUEST_PY_HTTP_BRIDGE);
+      await this.writeFile("/.vmm-bridge.sh", GUEST_SH_HTTP_BRIDGE);
+
+      const probe = await this.exec(
+        `rm -f /tmp/vmm-bridge-ready; [ -f /tmp/vmm-bridge.pid ] && kill "$(cat /tmp/vmm-bridge.pid)" 2>/dev/null || true; ` +
+          `if command -v python3 >/dev/null 2>&1; then ` +
+          `nohup python3 /mnt/host/.vmm-bridge.py </dev/null >/tmp/vmm-bridge.log 2>&1 & echo $! > /tmp/vmm-bridge.pid; ` +
+          `i=0; while [ ! -f /tmp/vmm-bridge-ready ] && [ $i -lt 50 ]; do usleep 200000 2>/dev/null || sleep 1; i=$((i+1)); done; ` +
+          `echo BRIDGE_PY; ` +
+          `else ` +
+          `chmod +x /mnt/host/.vmm-bridge.sh; nohup /bin/sh /mnt/host/.vmm-bridge.sh </dev/null >/tmp/vmm-bridge.log 2>&1 & echo $! > /tmp/vmm-bridge.pid; echo BRIDGE_SH; ` +
+          `fi`,
+        { timeoutMs: 25000 },
+      );
+      this._httpBridgeMode = probe.stdout.includes("BRIDGE_PY") ? "python" : "shell";
+      this.pushLog(`Puente HTTP entrante activo (${this._httpBridgeMode}) -> cualquier puerto localhost de la VM`);
+      return this._httpBridgeMode;
+    })().catch((err) => {
+      this._httpBridgePromise = null;
+      throw err;
+    });
+
+    return this._httpBridgePromise;
+  }
+
+  async startDemoWebServer({ port = 8000 } = {}) {
+    const p = Number(port) || 8000;
+    await this.ensureHttpBridge();
+    await this.writeFile("/.vmm-demo-server.py", GUEST_PY_DEMO_SERVER);
+    await this.writeFile("/.vmm-demo.html", GUEST_SH_DEMO_HTML);
+
+    const res = await this.exec(
+      `rm -f /tmp/vmm-web-ready; [ -f /tmp/vmm-web.pid ] && kill "$(cat /tmp/vmm-web.pid)" 2>/dev/null || true; ` +
+        `if command -v python3 >/dev/null 2>&1; then ` +
+        `VMM_PORT=${p} nohup python3 /mnt/host/.vmm-demo-server.py </dev/null >/tmp/vmm-web.log 2>&1 & echo $! > /tmp/vmm-web.pid; ` +
+        `i=0; while [ ! -f /tmp/vmm-web-ready ] && [ $i -lt 50 ]; do usleep 200000 2>/dev/null || sleep 1; i=$((i+1)); done; ` +
+        `echo SERVER_PY_${p}; ` +
+        `elif command -v busybox >/dev/null 2>&1 && busybox --list | grep -qx httpd; then ` +
+        `mkdir -p /var/www; cp /mnt/host/.vmm-demo.html /var/www/index.html; ` +
+        `busybox httpd -p 127.0.0.1:${p} -h /var/www; echo SERVER_BB_${p}; ` +
+        `elif command -v perl >/dev/null 2>&1; then ` +
+        `mkdir -p /var/www; cp /mnt/host/.vmm-demo.html /var/www/index.html; ` +
+        `nohup perl -MIO::Socket::INET -e 'my $s=IO::Socket::INET->new(LocalAddr=>"127.0.0.1",LocalPort=>${p},Listen=>10,Reuse=>1) or die $!; while(my $c=$s->accept){ my $req=<$c>; while(<$c>){ last if /^\\r?\\n$/ } open my $f,"<","/var/www/index.html"; local $/; my $b=<$f>; close $f; print $c "HTTP/1.0 200 OK\\r\\nContent-Type: text/html; charset=utf-8\\r\\nContent-Length: ".length($b)."\\r\\n\\r\\n".$b; close $c; }' </dev/null >/tmp/vmm-web.log 2>&1 & echo $! > /tmp/vmm-web.pid; ` +
+        `sleep 0.5; echo SERVER_PL_${p}; ` +
+        `else echo SERVER_NONE; fi`,
+      { timeoutMs: 25000 },
+    );
+    if (res.stdout.includes("SERVER_NONE")) {
+      throw new Error("No se encontró python3, busybox httpd ni perl en esta imagen");
+    }
+    this.pushLog(`Servidor HTTP demo escuchando dentro de Linux en 127.0.0.1:${p}`);
+    return { port: p, mode: res.stdout.trim() };
+  }
+
+  async httpRequest({ port = 8000, method = "GET", path: reqPath = "/", headers = {}, bodyBase64 = "", timeoutMs = 12000 } = {}) {
+    const mode = await this.ensureHttpBridge();
+    this._httpReqSeq += 1;
+    const rid = `${Date.now().toString(36)}-${this._httpReqSeq}`;
+    const deadline = Date.now() + timeoutMs;
+
+    if (mode === "python") {
+      await this.writeFile(
+        `/.vmm-http/req-${rid}.json`,
+        JSON.stringify({ port: Number(port) || 8000, method, path: reqPath, headers, bodyBase64 }),
+      );
+      while (Date.now() < deadline) {
+        try {
+          const text = await this.readTextFile(`/.vmm-http/res-${rid}.json`);
+          this.deleteSharedFile(`/.vmm-http/res-${rid}.json`);
+          return JSON.parse(text);
+        } catch {
+          await new Promise((r) => setTimeout(r, 35));
+        }
+      }
+      this.deleteSharedFile(`/.vmm-http/req-${rid}.json`);
+      return { error: `Timeout esperando respuesta de 127.0.0.1:${port}${reqPath}` };
+    }
+
+    // Shell/nc bridge fallback (Alpine / BusyBox)
+    await this.writeFile(`/.vmm-http/req-${rid}.meta`, `${Number(port) || 8000}\n${method}\n${reqPath}\n`);
+    while (Date.now() < deadline) {
+      try {
+        const errText = await this.readTextFile(`/.vmm-http/err-${rid}`);
+        this.deleteSharedFile(`/.vmm-http/err-${rid}`);
+        return { error: errText.trim() };
+      } catch {
+        // no error file yet
+      }
+      try {
+        const hdrText = await this.readTextFile(`/.vmm-http/hdr-${rid}`);
+        const bodyBytes = await this.readFile(`/.vmm-http/body-${rid}`);
+        this.deleteSharedFile(`/.vmm-http/hdr-${rid}`);
+        this.deleteSharedFile(`/.vmm-http/body-${rid}`);
+        const lines = hdrText.split(/\r?\n/);
+        const statusLine = lines.shift() || "HTTP/1.0 200 OK";
+        const statusMatch = /HTTP\/\S+\s+(\d+)/.exec(statusLine);
+        const status = statusMatch ? Number(statusMatch[1]) : 200;
+        const parsedHeaders = {};
+        for (const line of lines) {
+          const idx = line.indexOf(":");
+          if (idx > 0) {
+            parsedHeaders[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+          }
+        }
+        return { status, headers: parsedHeaders, bodyBase64: bytesToBase64(bodyBytes) };
+      } catch {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    }
+    this.deleteSharedFile(`/.vmm-http/req-${rid}.meta`);
+    return { error: `Timeout esperando respuesta de 127.0.0.1:${port}${reqPath}` };
+  }
+
   // --- Lifecycle, Snapshots & Disk Persistence ---
 
   async pause() {
@@ -1140,6 +1474,8 @@ export class BrowserVm {
   }
 
   stop() {
+    this._httpBridgeMode = null;
+    this._httpBridgePromise = null;
     if (this.emulator) {
       try {
         this.emulator.destroy();

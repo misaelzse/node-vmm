@@ -95,6 +95,11 @@ const el = {
   upload9pInput: document.getElementById("upload-9p-input"),
   previewDrawer: document.getElementById("preview-drawer"),
   btnClosePreview: document.getElementById("btn-close-preview"),
+  btnStartWebSrv: document.getElementById("btn-start-web-srv"),
+  btnOpenWebTab: document.getElementById("btn-open-web-tab"),
+  webPortInput: document.getElementById("web-port-input"),
+  webPathInput: document.getElementById("web-path-input"),
+  btnWebGo: document.getElementById("btn-web-go"),
   btnPreviewSave: document.getElementById("btn-preview-save"),
   btnPreviewLoad: document.getElementById("btn-preview-load"),
   btnPreviewGenPy: document.getElementById("btn-preview-gen-py"),
@@ -885,9 +890,30 @@ async function bootstrap() {
     applyTheme(next);
   };
 
-  // Register offline service worker (best effort)
+  // Register offline + virtual HTTP port proxy Service Worker
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").catch(() => undefined);
+    navigator.serviceWorker.addEventListener("message", async (event) => {
+      const msg = event.data;
+      if (!msg || msg.type !== "vmm-http-req" || !event.ports?.[0]) return;
+      const vm = state.vms.get(msg.vmId);
+      if (!vm) {
+        event.ports[0].postMessage({ handled: false });
+        return;
+      }
+      try {
+        const reply = await vm.httpRequest({
+          port: msg.port,
+          method: msg.method,
+          path: msg.path,
+          headers: msg.headers,
+          bodyBase64: msg.bodyBase64,
+        });
+        event.ports[0].postMessage({ handled: true, ...reply });
+      } catch (err) {
+        event.ports[0].postMessage({ handled: true, error: err.message || String(err) });
+      }
+    });
   }
 
   const manifest = await loadBrowserManifest();
@@ -986,6 +1012,55 @@ async function bootstrap() {
     el.btnFiles.classList.remove("active-toggle");
   };
 
+  const ensureSwController = async (timeoutMs = 2500) => {
+    if (!("serviceWorker" in navigator)) return false;
+    if (navigator.serviceWorker.controller) return true;
+    try {
+      await navigator.serviceWorker.ready;
+    } catch {
+      return false;
+    }
+    if (navigator.serviceWorker.controller) return true;
+    return await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(Boolean(navigator.serviceWorker.controller)), timeoutMs);
+      navigator.serviceWorker.addEventListener(
+        "controllerchange",
+        () => {
+          clearTimeout(timer);
+          resolve(true);
+        },
+        { once: true },
+      );
+    });
+  };
+
+  const buildVmWebUrl = (vm, port, guestPath) => {
+    const cleanPath = String(guestPath || "/").startsWith("/") ? String(guestPath || "/") : `/${guestPath}`;
+    return new URL(`_vm/${encodeURIComponent(vm.id)}/${Number(port) || 8000}${cleanPath}`, window.location.href).href;
+  };
+
+  const navigateVmWebFrame = async () => {
+    const vm = getActiveVm();
+    if (!vm || !vm.getStats().has9p) return;
+    const port = Number(el.webPortInput.value) || 8000;
+    const guestPath = el.webPathInput.value.trim() || "/";
+    const swReady = await ensureSwController();
+    if (swReady) {
+      const url = buildVmWebUrl(vm, port, guestPath);
+      el.previewFrame.removeAttribute("srcdoc");
+      el.previewFrame.src = `${url}${url.includes("?") ? "&" : "?"}_t=${Date.now()}`;
+      return;
+    }
+    // Fallback without SW controller: direct VirtIO-9p HTTP fetch -> srcdoc
+    const res = await vm.httpRequest({ port, method: "GET", path: guestPath });
+    if (res.error) {
+      el.previewFrame.srcdoc = `<body style="font-family:system-ui;padding:20px;background:#09090b;color:#fafafa"><h3>Puerto :${port} sin respuesta</h3><pre>${res.error}</pre></body>`;
+      return;
+    }
+    const html = new TextDecoder("utf-8").decode(Uint8Array.from(atob(res.bodyBase64 || ""), (c) => c.charCodeAt(0)));
+    el.previewFrame.srcdoc = html;
+  };
+
   const loadPreviewFromVm = async () => {
     const vm = getActiveVm();
     if (!vm || !vm.getStats().has9p) return;
@@ -1007,11 +1082,53 @@ async function bootstrap() {
     el.btnFiles.classList.remove("active-toggle");
     el.previewDrawer.classList.toggle("hidden", !willOpen);
     el.btnPreview.classList.toggle("active-toggle", willOpen);
-    if (willOpen) await loadPreviewFromVm();
+    if (willOpen && !el.previewCode.value.trim()) {
+      el.previewCode.value = DEFAULT_PREVIEW_HTML;
+    }
   };
   el.btnClosePreview.onclick = () => {
     el.previewDrawer.classList.add("hidden");
     el.btnPreview.classList.remove("active-toggle");
+  };
+  el.btnStartWebSrv.onclick = async () => {
+    const vm = getActiveVm();
+    if (!vm) return;
+    const port = Number(el.webPortInput.value) || 8000;
+    el.btnStartWebSrv.disabled = true;
+    el.btnStartWebSrv.textContent = `Levantando :${port}...`;
+    try {
+      await vm.startDemoWebServer({ port });
+      showToast(`Servidor HTTP escuchando dentro de Linux en :${port}`);
+      await navigateVmWebFrame();
+    } catch (err) {
+      showToast(`Error levantando servidor: ${err.message}`);
+    } finally {
+      el.btnStartWebSrv.disabled = false;
+      el.btnStartWebSrv.textContent = `+ Levantar servidor en :${port}`;
+    }
+  };
+  el.webPortInput.addEventListener("input", () => {
+    const port = Number(el.webPortInput.value) || 8000;
+    el.btnStartWebSrv.textContent = `+ Levantar servidor en :${port}`;
+  });
+  el.btnWebGo.onclick = () => navigateVmWebFrame();
+  el.webPathInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      navigateVmWebFrame();
+    }
+  });
+  el.btnOpenWebTab.onclick = async () => {
+    const vm = getActiveVm();
+    if (!vm) return;
+    const swReady = await ensureSwController();
+    if (!swReady) {
+      showToast("Recargá una vez la página para activar el proxy Service Worker en pestañas nuevas");
+      return;
+    }
+    const port = Number(el.webPortInput.value) || 8000;
+    const guestPath = el.webPathInput.value.trim() || "/";
+    window.open(buildVmWebUrl(vm, port, guestPath), "_blank", "noopener");
   };
   el.btnPreviewSave.onclick = async () => {
     const vm = getActiveVm();
